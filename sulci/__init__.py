@@ -105,10 +105,22 @@ _telemetry_enabled: bool          = False
 # SULCI_GATEWAY redirected the device-code flow but silently did NOT
 # redirect telemetry POSTs — contradicting the comment above and
 # blocking smoke tests against non-production gateways.
-_GATEWAY_BASE  = os.environ.get("SULCI_GATEWAY", "https://api.sulci.io").rstrip("/")
+#
+# oss-0076: an empty or blank SULCI_GATEWAY counts as unset, as it already did
+# for the cloud backend (backends/cloud.py). A CI job that writes
+# `SULCI_GATEWAY: ${{ vars.SULCI_GATEWAY }}` with the variable undefined
+# exports "", which made _TELEMETRY_URL the relative "/v1/telemetry": every
+# post raised and was dropped, while the cache calls went to api.sulci.io
+# (Demo 4B finding D1, 2026-11-28).
+_GATEWAY_BASE  = (os.environ.get("SULCI_GATEWAY", "").strip() or "https://api.sulci.io").rstrip("/")
 _TELEMETRY_URL = f"{_GATEWAY_BASE}/v1/telemetry"
 _SDK_VERSION   = __version__   # deprecated alias; new code should use sulci.__version__
 _FLUSH_INTERVAL_SECONDS = 30
+
+# oss-0076: a failed telemetry post is logged once (WARNING on the "sulci"
+# logger), then quietly until a post succeeds again, so a dead or wrong
+# gateway is visible without flooding the application's logs.
+_post_failure_logged = False
 
 _event_buffer: list  = []
 _buffer_lock          = threading.Lock()
@@ -488,7 +500,9 @@ def _flush() -> None:
     The gateway accepts an empty backend, and the fingerprint alone is
     enough to dedupe the deployment row once cache traffic begins.
 
-    Never raises — all exceptions are swallowed silently.
+    Never raises — all exceptions are swallowed. A failed post (an
+    exception or an HTTP error status) is logged once at WARNING on the
+    ``sulci`` logger, then at DEBUG until a post succeeds (oss-0076).
 
     cache.set semantics
     -------------------
@@ -630,15 +644,50 @@ def _post(payload: dict) -> None:
             # constructed with allowlisted keys upstream. Send as-is.
             pass
         import httpx
-        httpx.post(
+        resp = httpx.post(
             _TELEMETRY_URL,
             json    = payload,
             headers = {"X-Sulci-Key": _api_key},
             timeout = 3.0,
         )
-    except Exception:
+        status = getattr(resp, "status_code", None)
+        if isinstance(status, int) and status >= 400:
+            _note_post_failure(f"HTTP {status}")
+        else:
+            _note_post_success()
+    except Exception as exc:
         # Never let a telemetry failure surface to the user's app.
+        _note_post_failure(type(exc).__name__)
+
+
+def _note_post_failure(reason: str) -> None:
+    """Log the first failed telemetry post (oss-0076). Never raises.
+
+    The line names the URL and the reason (an HTTP status or the exception's
+    class), never the key or the payload. Later failures go to DEBUG until
+    a post succeeds again."""
+    global _post_failure_logged
+    try:
+        if _post_failure_logged:
+            log.debug("sulci telemetry: post to %s failed again (%s)", _TELEMETRY_URL, reason)
+            return
+        _post_failure_logged = True
+        log.warning(
+            "sulci telemetry: could not post usage counts to %s (%s); "
+            "the dashboard won't show this deployment's events until it "
+            "can. Check SULCI_GATEWAY, or pass telemetry=False to "
+            "sulci.connect() to turn telemetry off. Later failures are "
+            "logged at DEBUG.",
+            _TELEMETRY_URL, reason,
+        )
+    except Exception:
         pass
+
+
+def _note_post_success() -> None:
+    """A post went through: the next failure is logged again (oss-0076)."""
+    global _post_failure_logged
+    _post_failure_logged = False
 
 
 def _flush_loop() -> None:

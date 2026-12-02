@@ -1019,8 +1019,13 @@ Telemetry is opt-in (see *Sulci Cloud* above for the one rule). When enabled:
   Silence it with `SULCI_QUIET=1`.
 - **Redirecting the gateway.** `SULCI_GATEWAY` redirects telemetry, the
   device-code flow and the cloud backend together. It is read when `sulci` is
-  imported, so set it in the environment first. Contributors: see
-  [`LOCAL_SETUP.md`](./LOCAL_SETUP.md) Step 9 — never test against production.
+  imported, so set it in the environment first. An empty or blank value counts
+  as unset (from oss-0076, as the cloud backend already read it). Contributors:
+  see [`LOCAL_SETUP.md`](./LOCAL_SETUP.md) Step 9 — never test against production.
+- **A failed post is logged once.** Telemetry never raises into your app. If a
+  post fails (the gateway can't be reached, or answers with an error status),
+  one WARNING on the `sulci` logger names the URL and the reason, never the key
+  or the counts; later failures go to DEBUG until a post succeeds again.
 
 ### Release history
 

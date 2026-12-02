@@ -8,6 +8,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **An empty `SULCI_GATEWAY` counts as unset for telemetry** (oss-0076). `sulci/__init__.py` read the variable with a
+  default, so a set-but-empty value (a CI job writing `SULCI_GATEWAY: ${{ vars.SULCI_GATEWAY }}` with the variable
+  undefined) made the telemetry URL the relative `/v1/telemetry`: every post raised and was dropped, while the cache
+  calls, which the cloud backend already sent to `https://api.sulci.io` on a blank value, carried on. Found as Demo 4B's
+  D1 (2026-11-28): the dashboard's Audit feed stayed empty with nothing to say why. A blank or whitespace value now falls
+  back to `https://api.sulci.io`, and a padded one is trimmed.
+
+### Changed
+
+- **A failed telemetry post is logged once** (oss-0076). `_post` still never raises, but a failure (an exception, or an
+  HTTP status of 400 or above, which `httpx` doesn't raise on) now logs one WARNING on the `sulci` logger naming the URL
+  and the reason (`HTTP 422`, `ConnectError`), never the key or the payload, and how to turn telemetry off; later
+  failures go to DEBUG until a post succeeds, after which the next failure is logged again.
+- Tests: `tests/test_telemetry_post_failures.py` (12), in CI's Telemetry step.
+
 ## [1.6.0] — 2026-11-22 — Observe mode's review offers exact repeats last
 
 1.6.0rc1, released: no library code changed after the release candidate, so the entry below is this release's. The
