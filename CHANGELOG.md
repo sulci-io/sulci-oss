@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`SULCI_TELEMETRY=0` turns telemetry off** (oss-0077). Until now the only off switch was in code (`telemetry=False` on
+  `sulci.connect()` or `Cache()`), and the variable was read nowhere. `SULCI_TELEMETRY` set to `0`, `false`, `off` or
+  `no` (trimmed, any case) now turns telemetry off for the process. **Off always wins:** either the variable or
+  `telemetry=False` is enough, and the variable never turns telemetry on (any other value, including `1`, leaves the
+  code's choice alone). It's read at each `connect()`, so `Cache()`'s auto-connect respects it too; the key is still
+  resolved and used by the managed cache. An INFO line on the `sulci` logger says why telemetry is off. Tests:
+  `tests/test_telemetry_env_off.py`, in CI's Telemetry step.
+
 ### Fixed
 
 - **An empty `SULCI_GATEWAY` counts as unset for telemetry** (oss-0076). `sulci/__init__.py` read the variable with a
