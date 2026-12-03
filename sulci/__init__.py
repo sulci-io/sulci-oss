@@ -308,14 +308,36 @@ def connect(
 
     _api_key = resolved
 
-    # Telemetry is only active when BOTH conditions are true:
-    #   1. the caller explicitly passed telemetry=True (the default)
+    # Telemetry is only active when ALL of these are true:
+    #   1. the caller passed telemetry=True (the default)
     #   2. an api_key was resolved
-    _telemetry_enabled = telemetry and (_api_key is not None)
+    #   3. SULCI_TELEMETRY doesn't turn it off (oss-0077)
+    #
+    # oss-0077: off always wins. SULCI_TELEMETRY=0 / false / off / no turns telemetry off whatever the code passes, and
+    # telemetry=False turns it off whatever the environment says; the variable never turns telemetry on. Read here, at
+    # each connect() (and so at each Cache()'s auto-connect), not at import, so an operator can switch a deployment off
+    # without a code change. The key is still resolved and kept, so the managed cache keeps working.
+    env_off = _telemetry_off_by_env()
+    _telemetry_enabled = telemetry and (_api_key is not None) and not env_off
+    if env_off and telemetry and _api_key is not None:
+        log.info("sulci.connect: telemetry off because SULCI_TELEMETRY=%s", os.environ.get("SULCI_TELEMETRY", "").strip())
 
     if _telemetry_enabled:
         _start_flush_thread()
         _emit("startup", {})
+
+
+# oss-0077: the values of SULCI_TELEMETRY that turn telemetry off (trimmed, any case). Anything else, including unset,
+# empty or "1", leaves the code's choice alone: the variable can only turn telemetry off.
+_TELEMETRY_OFF_VALUES = frozenset({"0", "false", "off", "no"})
+
+
+def _telemetry_off_by_env() -> bool:
+    """True when ``SULCI_TELEMETRY`` turns telemetry off (oss-0077). Never raises."""
+    try:
+        return os.environ.get("SULCI_TELEMETRY", "").strip().lower() in _TELEMETRY_OFF_VALUES
+    except Exception:
+        return False
 
 
 def _key_prefix(api_key: Optional[str]) -> str:
@@ -676,7 +698,7 @@ def _note_post_failure(reason: str) -> None:
             "sulci telemetry: could not post usage counts to %s (%s); "
             "the dashboard won't show this deployment's events until it "
             "can. Check SULCI_GATEWAY, or pass telemetry=False to "
-            "sulci.connect() to turn telemetry off. Later failures are "
+            "sulci.connect() (or set SULCI_TELEMETRY=0) to turn telemetry off. Later failures are "
             "logged at DEBUG.",
             _TELEMETRY_URL, reason,
         )

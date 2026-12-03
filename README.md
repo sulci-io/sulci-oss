@@ -656,7 +656,8 @@ This works for every tier and every backend choice:
 > to Sulci. Backend choice is independent.
 
 **Telemetry remains strictly opt-in.** No api_key anywhere → no telemetry,
-ever. Pass `telemetry=False` to override: `Cache(backend="sulci",
+ever. `SULCI_TELEMETRY=0` in the environment turns it off for a whole
+deployment (see *Telemetry and privacy*). Pass `telemetry=False` to override: `Cache(backend="sulci",
 api_key="sk-sulci-...", telemetry=False)` uses the managed cache without
 emitting telemetry (useful in compliance-restricted environments or
 internal staging where dev traffic should not pollute production
@@ -1022,6 +1023,12 @@ Telemetry is opt-in (see *Sulci Cloud* above for the one rule). When enabled:
   imported, so set it in the environment first. An empty or blank value counts
   as unset (from oss-0076, as the cloud backend already read it). Contributors:
   see [`LOCAL_SETUP.md`](./LOCAL_SETUP.md) Step 9 — never test against production.
+- **Turning it off for a deployment.** `SULCI_TELEMETRY=0` (or `false`, `off`,
+  `no`; any case) turns telemetry off without a code change. Off always wins:
+  the variable or `telemetry=False` is enough, and the variable never turns
+  telemetry on. Your key is still used for the managed cache. It's read at
+  each `sulci.connect()` and `Cache()`, so set it before they run (from
+  oss-0077).
 - **A failed post is logged once.** Telemetry never raises into your app. If a
   post fails (the gateway can't be reached, or answers with an error status),
   one WARNING on the `sulci` logger names the URL and the reason, never the key
