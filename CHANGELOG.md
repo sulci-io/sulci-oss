@@ -8,6 +8,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0] — 2026-12-04 — Cache warming (`Cache.set_many`, `sulci-warm`), and Qdrant stores that replace
+
+1.8.0rc1, released: no library code changed after the release candidate, so the entry below is this release's. The
+wheel published as 1.8.0rc1 was checked on 2026-12-04 against the repository (its `sulci/` package identical to the
+tagged tree's), then installed from PyPI into a fresh environment on macOS (Python 3.12) and run with the real embedder
+(all-MiniLM-L6-v2): a FAQ of 8 warmed in one `set_many` call on SQLite and on Qdrant and all 8 questions were served;
+on Qdrant, re-warming an edited answer replaced it (8 points before and after) and a repeated `set` added none; the
+same question twice in one call kept the last; one bad item refused the whole call, naming its index, with nothing
+stored; `AsyncCache.aset_many` stored the FAQ; `sulci-warm` stored a JSONL file where a `Cache` on the same path then
+served it, read a CSV, stored nothing on `--dry-run` and refused a bad line by its number; and `set_many` on the managed
+backend raised `WarmUnavailableError` against Sulci Cloud, whose `POST /v1/cache/warm` is not live yet.
+
 ## [1.8.0rc1] — 2026-12-04 — Release candidate: cache warming (`Cache.set_many`, `sulci-warm`), and Qdrant stores that replace
 
 A minor release: `Cache.set_many`, `AsyncCache.aset_many`, the `sulci.warm` module and the `sulci-warm` console script
