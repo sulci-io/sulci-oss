@@ -19,6 +19,7 @@ Runs offline: embedded Qdrant, SQLite and the deterministic FakeEmbedder (plumbi
 from __future__ import annotations
 
 import asyncio
+import importlib
 import json
 import sqlite3
 import time
@@ -28,9 +29,8 @@ import pytest
 
 from sulci import AsyncCache, Cache
 from sulci.backends.sqlite import SQLiteBackend
-from sulci.warm import WarmResult, WarmUnavailableError, main as warm_main
 
-from tests._fake_embedder import FakeEmbedder
+from _fake_embedder import FakeEmbedder   # as conftest.py explains: bare `pytest` puts tests/ on sys.path, not the repo root
 
 try:
     import qdrant_client  # noqa: F401
@@ -38,6 +38,19 @@ try:
     HAVE_QDRANT = True
 except ImportError:                       # pragma: no cover
     HAVE_QDRANT = False
+
+def _warm():
+    """``sulci.warm`` as it is NOW in sys.modules. Three telemetry suites drop every ``sulci`` module and re-import it
+    (to start from fresh settings), and in one process (publish.yml's ``pytest tests/ sulci/tests/``) that happens
+    after this file was imported: a ``WarmResult`` or ``main`` imported at the top of this file is then a stale copy,
+    while the code under test uses the re-imported module. Measured: PR #223's first CI run. So these tests look the
+    module up when they run."""
+    return importlib.import_module("sulci.warm")
+
+
+def warm_main(argv):
+    return _warm().main(argv)
+
 
 needs_qdrant = pytest.mark.skipif(not HAVE_QDRANT, reason="qdrant-client not installed")
 
@@ -106,7 +119,7 @@ def _count(backend) -> int:
 def test_set_many_stores_and_serves(backend):
     cache = _cache(backend)
     result = cache.set_many(FAQ)
-    assert isinstance(result, WarmResult)
+    assert isinstance(result, _warm().WarmResult)
     assert (result.stored, result.failed, result.duplicates, result.ok) == (3, [], 0, True)
     for item in FAQ:
         assert cache.get(item["query"])[0] == item["response"]
@@ -485,7 +498,7 @@ def test_managed_per_item_results_are_mapped_back_to_the_callers_indexes():
 
 def test_managed_missing_route_raises_and_does_not_fall_back():
     gw = Gateway(lambda body: httpx.Response(404, json={"detail": "Not Found"}))
-    with pytest.raises(WarmUnavailableError, match="predates cache warming"):
+    with pytest.raises(_warm().WarmUnavailableError, match="predates cache warming"):
         _managed(gw).set_many(FAQ)
     assert gw.paths == ["/v1/cache/warm"], "no /v1/cache/set fallback"
 
@@ -573,7 +586,7 @@ def test_managed_refusals_before_anything_is_sent():
 @pytest.fixture
 def fake_cache(monkeypatch, tmp_path):
     """sulci-warm builds Cache(...) from its flags; here the embedder is the fake one and the backend SQLite."""
-    import sulci.warm
+    warm = _warm()
     made = {}
 
     def factory(**kw):
@@ -581,7 +594,7 @@ def fake_cache(monkeypatch, tmp_path):
         backend = SQLiteBackend(db_path=str(tmp_path / "cli")) if kw.get("backend") == "sqlite" else kw["backend"]
         return Cache(backend=backend, embedding_model=FakeEmbedder(), telemetry=False,
                      personalized=kw.get("personalized", False))
-    monkeypatch.setattr(sulci.warm, "_make_cache", factory)
+    monkeypatch.setattr(warm, "_make_cache", factory)
     return made
 
 
@@ -635,9 +648,8 @@ def test_cli_dry_run_builds_nothing(tmp_path, fake_cache, capsys):
 
 
 def test_cli_partial_failure_exits_1_with_lines(tmp_path, monkeypatch, capsys):
-    import sulci.warm
     b = FailingBatch(db_path=str(tmp_path / "s"))
-    monkeypatch.setattr(sulci.warm, "_make_cache", lambda **kw: Cache(backend=b, embedding_model=FakeEmbedder(),
+    monkeypatch.setattr(_warm(), "_make_cache", lambda **kw: Cache(backend=b, embedding_model=FakeEmbedder(),
                                                                        telemetry=False))
     path = _write(tmp_path, "faq.jsonl", "\n".join(json.dumps(i) for i in FAQ))
     assert warm_main([path, "--backend", "sqlite"]) == 1
