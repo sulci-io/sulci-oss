@@ -8,6 +8,41 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Cache warming: `Cache.set_many`, `AsyncCache.aset_many` and `sulci-warm`** (oss-0079). Fill the cache from a FAQ
+  before anyone asks. `set_many(items, *, tenant_id, user_id, ttl_seconds, plan, batch_size)` takes mappings
+  `{query, response, metadata?, variant?, usage?}` and returns a `sulci.warm.WarmResult` (`stored`, `failed` as
+  `(index, reason)`, `duplicates`). Decided in sulci-platform `docs/rfcs/cache-warming-design.md` (2026-12-04):
+  - every item is checked first, with `set`'s rules, and one bad item refuses the call, naming its index, before
+    anything is embedded or stored; a store that fails afterwards is reported against its item, never swallowed;
+  - a warmed entry is standalone (no session), in one scope per call; `user_id` without `personalized=True` is a
+    `ValueError`, where `set` drops it silently;
+  - re-warming the same question replaces its entry; the same question twice in one call keeps the last;
+  - `ttl_seconds` defaults to the Cache's own (self-hosted); no token counts unless an item carries real `usage`;
+  - a backend that declares `SUPPORTS_STORE_MANY` (Qdrant, SQLite) gets one `store_many` call per batch (optional,
+    **not** added to the `Backend` protocol); any other backend gets `store` per entry. In observe mode the entries
+    are stored and nothing is recorded (warming is not traffic);
+  - on the managed backend (`backend="sulci"`) it sends `POST /v1/cache/warm` in chunks of at most 100 items and about
+    1.8 MB, and reports what the gateway stored. A gateway without the route raises `sulci.warm.WarmUnavailableError`;
+    there is no fallback to `/v1/cache/set`, whose fire-and-forget writes past 100 per 10 s are lost without a word.
+    `tenant_id`, `ttl_seconds` and `variant` are `TypeError` there;
+  - **`sulci-warm FILE`** (also `python -m sulci.warm`): JSONL (`{query, response, metadata?, variant?, usage?}` per
+    line) or CSV with a `query,response` header; `--dry-run`; exit 0 all stored, 1 some failed (listed by line), 2
+    refused (nothing stored). Use the same `--backend`, `--db-path` and `--embedding-model` as your application.
+  Tests: `tests/test_warm.py` (74), in CI's new Cache warming step.
+
+### Changed
+
+- **Qdrant: storing the same question again replaces its entry** (oss-0079). `QdrantBackend.store` gave every entry a
+  random point id, so a second store of the same question in the same scope added a second entry, and both matched the
+  question exactly, which the `Backend` protocol's "insert or replace" rules out. The point id is now derived from the
+  scope, the key and the variant (`QdrantBackend.point_id`), so `set` and `set_many` replace. Entries stored before
+  stay until they expire or are cleared. The managed gateway's Qdrant store inherits this when it pins this release.
+  FAISS and Milvus still add a second entry (a replace there is not designed yet).
+- **SQLite: a replaced entry takes its new metadata** (oss-0079). The upsert replaced the response, the vector and the
+  expiry and kept the old metadata.
+
 ## [1.7.0] — 2026-12-03 — `SULCI_TELEMETRY=0`, and telemetry failures you can see
 
 A minor release: a new environment variable turns telemetry off; no public name was added or changed, so `Cache`,

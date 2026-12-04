@@ -17,10 +17,14 @@ Latency  : <5 ms local. `quantization` and `on_disk` change this and the
            unmeasured and is deliberately not restated here.
 """
 from __future__ import annotations
-import contextlib, threading, time, uuid, warnings
+import contextlib, json, threading, time, uuid, warnings
 from typing import Any, Optional
 
 from sulci._metadata import VARIANT_FIELD, checked_metadata
+
+#: oss-0079: the namespace of QdrantBackend.point_id's uuid5. Fixed forever: changing it would make every stored entry
+#: a stranger to its own question (a re-store would add a second entry again).
+_POINT_NAMESPACE = uuid.UUID("5d0c1f0e-7b1a-5c3e-9f43-0a5c1c1e5a79")
 
 
 class QdrantBackend:
@@ -210,34 +214,71 @@ class QdrantBackend:
     ) -> None:
         # oss-0064: checked here too, for a direct caller: "" or a non-string would be stored as a variant that
         # Qdrant's empty-check treats unpredictably ("" hidden from plain lookups; a list matching any element).
+        point = self._point(key, query, response, embedding, tenant_id=tenant_id, user_id=user_id,
+                            expires=expires, metadata=metadata, variant=variant)
+        with self._lock:
+            self._client.upsert(collection_name=self.COLLECTION, points=[point])
+
+    #: oss-0079: Cache.set_many may hand a whole batch to store_many (one upsert). Declared in the class that defines
+    #: store and store_many; a subclass that overrides either must declare it again (Cache._backend_supports_store_many).
+    SUPPORTS_STORE_MANY = True
+
+    def store_many(self, entries: list) -> None:
+        """oss-0079: store many entries in one upsert. Each entry is a mapping of ``store``'s arguments (``key``,
+        ``query``, ``response``, ``embedding``, and optionally ``tenant_id``, ``user_id``, ``expires``, ``metadata``,
+        ``variant``). Every entry is checked before anything is written; two with the same point id keep the last.
+        Not part of the ``Backend`` protocol."""
+        points = {}
+        for e in entries:
+            p = self._point(e["key"], e["query"], e["response"], e["embedding"], tenant_id=e.get("tenant_id"),
+                            user_id=e.get("user_id"), expires=e.get("expires"), metadata=e.get("metadata"),
+                            variant=e.get("variant"))
+            points[p.id] = p
+        if not points:
+            return
+        with self._lock:
+            self._client.upsert(collection_name=self.COLLECTION, points=list(points.values()))
+
+    @staticmethod
+    def point_id(key: str, *, tenant_id: Optional[str] = None, user_id: Optional[str] = None,
+                 variant: Optional[str] = None) -> str:
+        """oss-0079: the entry's point id, derived from its scope, key and variant, so storing the same question in
+        the same scope REPLACES the entry, as the Backend protocol says ``store`` does ("insert or replace"). Until
+        oss-0079 every store took a random uuid4 and added a second entry beside the first: an edited answer stored
+        again sat beside the old one, and both matched the question exactly. The scope is in the id, so the same key
+        in another tenant or user is another entry (0.9.3's rule); so is the variant (oss-0064)."""
+        name = json.dumps([tenant_id or "global", user_id or "global", key, variant], separators=(",", ":"))
+        return str(uuid.uuid5(_POINT_NAMESPACE, name))
+
+    def _point(self, key, query, response, embedding, *, tenant_id=None, user_id=None, expires=None, metadata=None,
+               variant=None):
+        # oss-0064: checked here too, for a direct caller: "" or a non-string would be stored as a variant that
+        # Qdrant's empty-check treats unpredictably ("" hidden from plain lookups; a list matching any element).
         if variant is not None and (not isinstance(variant, str) or not variant):
             raise ValueError("store(): variant must be a non-empty string or None")
         payload_variant = {} if variant is None else {VARIANT_FIELD: variant}
-        with self._lock:
-            from qdrant_client.models import PointStruct
-            self._client.upsert(
-                collection_name = self.COLLECTION,
-                points = [PointStruct(
-                    id      = str(uuid.uuid4()),
-                    vector  = embedding,
-                    payload = {
-                        # 0.9.3: the caller's metadata is refused if it uses a reserved name, and goes
-                        # FIRST, so the entry's own fields below always win (it used to come last).
-                        **checked_metadata(metadata),
-                        "key": key, "query": query, "response": response,
-                        "tenant_id": tenant_id or "global",
-                        "user_id": user_id or "global",
-                        "expires": expires or 0.0,
-                        # v0.7.2 — store-time timestamp so consumers (e.g.
-                        # sulci-platform top_queries) can report an honest
-                        # "last seen" for entries that have never been served,
-                        # instead of fabricating one at aggregation time.
-                        "created": time.time(),
-                        # oss-0064: written only when given, so entries stored without one look exactly as before.
-                        **payload_variant,
-                    },
-                )],
-            )
+        from qdrant_client.models import PointStruct
+        return PointStruct(
+            id      = self.point_id(key, tenant_id=tenant_id, user_id=user_id, variant=variant),
+            vector  = embedding,
+            payload = {
+                # 0.9.3: the caller's metadata is refused if it uses a reserved name, and goes
+                # FIRST, so the entry's own fields below always win (it used to come last).
+                **checked_metadata(metadata),
+                "key": key, "query": query, "response": response,
+                "tenant_id": tenant_id or "global",
+                "user_id": user_id or "global",
+                "expires": expires or 0.0,
+                # v0.7.2 — store-time timestamp so consumers (e.g.
+                # sulci-platform top_queries) can report an honest
+                # "last seen" for entries that have never been served,
+                # instead of fabricating one at aggregation time.
+                # oss-0079: a replaced entry's time is the replacement's.
+                "created": time.time(),
+                # oss-0064: written only when given, so entries stored without one look exactly as before.
+                **payload_variant,
+            },
+        )
 
     def search(
         self,

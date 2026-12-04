@@ -732,11 +732,26 @@ class TestQdrantBackend:
         assert b.delete_user("u-42", tenant_id="t1") == 1
         assert _qdrant_scopes(b) == [("t1", "u-7")]
 
-    def test_the_same_key_stored_twice_is_two_entries_and_both_go(self, qdrant_backend):
-        # store() files each call under a new point id, so a repeated set of one question holds two points.
+    def test_the_same_key_stored_twice_is_one_entry_and_it_goes(self, qdrant_backend):
+        # ❌ Until oss-0079 this test read "store() files each call under a new point id, so a repeated set of one
+        # question holds two points" and expected 2. That was the defect oss-0079 fixed (the protocol says store
+        # replaces): the point id is now derived from the scope and key, so a repeated store is one entry.
         b = qdrant_backend
         for _ in range(2):
             b.store("k", "q", "a", FakeEmbedder().embed("q"), tenant_id="t1", user_id="u-42")
+        assert b.delete_user("u-42", tenant_id="t1") == 1
+        assert _qdrant_scopes(b) == []
+
+    def test_duplicates_written_before_oss_0079_all_go(self, qdrant_backend):
+        # Points written by an older sulci carry random ids, so one question can still hold several in a live
+        # collection until they expire. Erasure filters by scope, not by id: every one of them goes.
+        from qdrant_client.models import PointStruct
+        import uuid
+        b = qdrant_backend
+        b.store("k", "q", "a", FakeEmbedder().embed("q"), tenant_id="t1", user_id="u-42")
+        old = b._point("k", "q", "a", FakeEmbedder().embed("q"), tenant_id="t1", user_id="u-42")
+        b._client.upsert(collection_name=b.COLLECTION,
+                         points=[PointStruct(id=str(uuid.uuid4()), vector=old.vector, payload=old.payload)])
         assert b.delete_user("u-42", tenant_id="t1") == 2
         assert _qdrant_scopes(b) == []
 

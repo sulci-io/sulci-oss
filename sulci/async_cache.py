@@ -64,6 +64,7 @@ import asyncio
 from typing import Any, Callable, Optional
 
 from sulci.core import Cache
+from sulci.core import _USE_CACHE_TTL   # oss-0079: set_many's "the Cache's own ttl_seconds"
 
 
 class AsyncCache:
@@ -353,6 +354,49 @@ class AsyncCache:
             accept     = accept,
             # oss-0065: forwarded only when not the default, so a wrapped Cache whose get predates it still works.
             **({} if record_hit is True else {"record_hit": record_hit}),
+        )
+
+    async def aset_many(
+        self,
+        items:       Any,
+        *,
+        tenant_id:   Optional[str] = None,
+        user_id:     Optional[str] = None,
+        ttl_seconds: Any           = _USE_CACHE_TTL,
+        plan:        Optional[str] = None,
+        batch_size:  Optional[int] = None,
+    ):
+        """Async cache warming: ``Cache.set_many`` in one worker thread (oss-0079). Returns a
+        ``sulci.warm.WarmResult``. The items are read in the caller's thread first, so a generator is consumed here
+        and not across threads."""
+        items = list(items) if not isinstance(items, (str, bytes, dict)) else items
+        return await asyncio.to_thread(
+            self._cache.set_many, items,
+            tenant_id   = tenant_id,
+            user_id     = user_id,
+            ttl_seconds = ttl_seconds,
+            plan        = plan,
+            batch_size  = batch_size,
+        )
+
+    def set_many(
+        self,
+        items:       Any,
+        *,
+        tenant_id:   Optional[str] = None,
+        user_id:     Optional[str] = None,
+        ttl_seconds: Any           = _USE_CACHE_TTL,
+        plan:        Optional[str] = None,
+        batch_size:  Optional[int] = None,
+    ):
+        """Sync passthrough — cache.set_many() (oss-0079)."""
+        return self._cache.set_many(
+            items,
+            tenant_id   = tenant_id,
+            user_id     = user_id,
+            ttl_seconds = ttl_seconds,
+            plan        = plan,
+            batch_size  = batch_size,
         )
 
     def set(

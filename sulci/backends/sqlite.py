@@ -37,6 +37,19 @@ _CREATE_TABLE = """
         UNIQUE (key, tenant_id, user_id)
     )
 """
+# store / store_many. oss-0079: a replaced entry takes its new metadata too (it kept the old one before, so a re-warm
+# with edited metadata left the entry half replaced).
+_UPSERT = """
+    INSERT INTO cache
+        (key, query, response, embedding, tenant_id, user_id,
+         expires, created, metadata)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(key, tenant_id, user_id) DO UPDATE SET
+        response  = excluded.response,
+        embedding = excluded.embedding,
+        expires   = excluded.expires,
+        metadata  = excluded.metadata
+"""
 _CREATE_INDEXES = (
     "CREATE INDEX IF NOT EXISTS idx_user    ON cache(user_id)",
     "CREATE INDEX IF NOT EXISTS idx_expires ON cache(expires)",
@@ -146,7 +159,35 @@ class SQLiteBackend:
         # The key is derived from the query text alone (Cache.set), so the
         # scope must be part of the conflict target: the same query stored
         # for two users or two tenants is two rows, never one overwritten.
-        row = (
+        row = self._row(key, query, response, embedding, tenant_id=tenant_id, user_id=user_id,
+                        expires=expires, metadata=metadata)
+        with self._lock:
+            self._conn.execute(_UPSERT, row)
+            self._conn.commit()
+
+    #: oss-0079: Cache.set_many may hand a whole batch to store_many (one transaction). Declared in the class that
+    #: defines store and store_many; a subclass that overrides either must declare it again.
+    SUPPORTS_STORE_MANY = True
+
+    def store_many(self, entries: list) -> None:
+        """oss-0079: store many entries in one transaction. Each entry is a mapping of ``store``'s arguments (``key``,
+        ``query``, ``response``, ``embedding``, and optionally ``tenant_id``, ``user_id``, ``expires``,
+        ``metadata``). Every entry is checked before anything is written. Not part of the ``Backend`` protocol."""
+        rows = [self._row(e["key"], e["query"], e["response"], e["embedding"], tenant_id=e.get("tenant_id"),
+                          user_id=e.get("user_id"), expires=e.get("expires"), metadata=e.get("metadata"))
+                for e in entries]
+        if not rows:
+            return
+        with self._lock:
+            try:
+                self._conn.executemany(_UPSERT, rows)
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    def _row(self, key, query, response, embedding, *, tenant_id=None, user_id=None, expires=None, metadata=None):
+        return (
             key, query, response,
             self._pack(embedding),
             tenant_id or "global",
@@ -155,18 +196,6 @@ class SQLiteBackend:
             time.time(),
             json.dumps(checked_metadata(metadata)),   # 0.9.3: the same rule as Cache.set
         )
-        with self._lock:
-            self._conn.execute("""
-                INSERT INTO cache
-                    (key, query, response, embedding, tenant_id, user_id,
-                     expires, created, metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(key, tenant_id, user_id) DO UPDATE SET
-                    response  = excluded.response,
-                    embedding = excluded.embedding,
-                    expires   = excluded.expires
-            """, row)
-            self._conn.commit()
 
     def search(
         self,

@@ -307,6 +307,7 @@ whitespace values fall through to the next tier.
 
 There are eight. Not nine.
 📌 0.10.0: nine — `delete_user` (the last row) is the ninth.
+📌 oss-0079 (unreleased): ten — `set_many`, cache warming (below).
 
 | Method | Keyword-only kwargs | Returns |
 |---|---|---|
@@ -329,6 +330,7 @@ There are eight. Not nine.
 | `get(query, *, …)` — 📌 oss-0064 (unreleased) | `threshold`, `tenant_id`, `user_id`, `session_id`, `plan`, `context_threshold`, `variant`, `accept` | `(response \| None, similarity, context_depth)` |
 | `set(query, response, *, …)` — 📌 oss-0064 (unreleased) | `tenant_id`, `user_id`, `session_id`, `metadata`, `plan`, `standalone`, `usage`, `variant` | `None` |
 | `get(query, *, …)` — 📌 oss-0065 (unreleased) | `threshold`, `tenant_id`, `user_id`, `session_id`, `plan`, `context_threshold`, `variant`, `accept`, `record_hit` | `(response \| None, similarity, context_depth)` |
+| `set_many(items, *, …)` — 📌 oss-0079 (unreleased) | `tenant_id`, `user_id`, `ttl_seconds`, `plan`, `batch_size` | `sulci.warm.WarmResult` |
 
 Everything after `query` on `get` / `set` / `cached_call` is **keyword-only**.
 `SyncCache` is an alias for `Cache`. `tenant_id` is a hard partition boundary
@@ -424,6 +426,31 @@ cache.cached_call("How do I reset my password?", ask)
   caller gives `set` no session. With the built-in session store a lookup in a session still opens or refreshes its
   window. A bool only (`TypeError` otherwise); `False` is a `TypeError` on the managed backend, whose gateway records
   the turn itself.
+
+### `set_many` — cache warming (📌 oss-0079, unreleased)
+
+`set_many(items, *, tenant_id=None, user_id=None, ttl_seconds=<the Cache's>, plan=None, batch_size=None)` stores many
+question-answer pairs at once and returns a `sulci.warm.WarmResult` (`stored`, `failed` as `(index, reason)`,
+`duplicates`, `ok`). `items` is an iterable of mappings `{query, response, metadata?, variant?, usage?}`.
+
+- **All checks first.** Every item is checked with `set`'s rules, and one bad item raises `TypeError` / `ValueError`
+  naming its index before anything is embedded, stored or sent. A store that fails afterwards is reported in `failed`.
+- **Standalone, one scope.** No `session_id`. `user_id` only with `personalized=True` — otherwise `ValueError` (`set`
+  drops it silently there). `tenant_id` is `TypeError` on the managed backend, as on `set`.
+- **Re-warming replaces.** The same question (and variant) in the same scope replaces its entry on SQLite, Redis,
+  Chroma and, since oss-0079, Qdrant (deterministic point ids: every `store` replaces). FAISS and Milvus add a second
+  entry.
+  The same question twice in one call keeps the last (`duplicates`).
+- **`ttl_seconds`**: default the Cache's own; `None` never expires; self-hosted only (`TypeError` on the managed
+  backend, where entries live for the deployment's TTL).
+- **`batch_size`**: items per batch — `embed_batch` call and store (self-hosted, default 64), or request (managed,
+  default and at most 100).
+- **Backends** whose class declares `SUPPORTS_STORE_MANY = True` (Qdrant, SQLite) get one `store_many` call per batch;
+  `store_many` is optional and not in the `Backend` protocol (`docs/protocols.md`).
+- **Managed backend:** `POST /v1/cache/warm`, reporting per item; a gateway without the route raises
+  `sulci.warm.WarmUnavailableError` and nothing is stored. Unlike `set`, not fire-and-forget.
+- `AsyncCache.aset_many` / `set_many` (passthrough) take the same keywords. CLI: `sulci-warm FILE` /
+  `python -m sulci.warm` (JSONL or CSV).
 
 ### `delete_user` — a `Cache` method since 0.10.0
 
@@ -580,6 +607,8 @@ As of 0.8.2 the forwardable-kwarg surface is a complete mirror:
 | `set` (sync passthrough) — 📌 oss-0064 (unreleased) | `tenant_id`, `plan`, `metadata`, `standalone`, `usage`, `variant` |
 | `aget` — 📌 oss-0065 (unreleased) | `tenant_id`, `plan`, `context_threshold`, `variant`, `accept`, `record_hit` |
 | `get` (sync passthrough) — 📌 oss-0065 (unreleased) | `threshold`, `tenant_id`, `plan`, `context_threshold`, `variant`, `accept`, `record_hit` |
+| `aset_many` — 📌 oss-0079 (unreleased) | `tenant_id`, `user_id`, `ttl_seconds`, `plan`, `batch_size` |
+| `set_many` (sync passthrough) — 📌 oss-0079 (unreleased) | `tenant_id`, `user_id`, `ttl_seconds`, `plan`, `batch_size` |
 
 **The mirror is of which kwargs are forwarded, not of how they are passed.** On
 `aget` and `acached_call`, `threshold` — along with `user_id`, `session_id`,

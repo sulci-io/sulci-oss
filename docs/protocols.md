@@ -99,6 +99,14 @@ the protocol level so callers can't accidentally swap arguments.
 - SHOULD log, not raise, on transient backend errors. A failed write
   should never crash the calling application.
 
+❌ **Corrected beside, oss-0079 (2026-12-04): three shipped backends did not meet the first requirement.**
+`QdrantBackend.store` gave every entry a random `uuid4` point id, so storing the same question twice in one scope
+added a second entry, and both matched the question exactly (an edited answer stored again sat beside the old one).
+Since oss-0079 its point id is derived from the scope, the key and the variant (`QdrantBackend.point_id`), and a
+store replaces. Points written before stay until they expire or are cleared. `FAISSBackend.store` and
+`MilvusBackend.store` still append (FAISS adds to its index; Milvus inserts with an automatic id): a replace there is
+not designed yet.
+
 ### `search()`
 
 ```python
@@ -184,6 +192,29 @@ cache that is not personalized, erases the user's sessions from the session stor
 - MAY cost time linear in the number of entries; it is not on the lookup path.
 
 A backend without `delete_user` still works with `Cache`, but `Cache.delete_user` raises `NotImplementedError` on it.
+
+### `store_many()` — optional, 📌 oss-0079
+
+```python
+class MyBackend:
+    SUPPORTS_STORE_MANY = True
+
+    def store_many(self, entries: list[dict]) -> None: ...
+```
+
+**Not part of the protocol**, and not checked by `isinstance(…, Backend)`: a backend without it is unaffected.
+`Cache.set_many` (cache warming) hands a whole batch to `store_many` when the backend's class declares
+`SUPPORTS_STORE_MANY = True` **in the class that defines `store` and in the one that defines `store_many`**; otherwise
+it calls `store` once per entry. So a subclass that overrides `store` (to add a deadline, say) never gets a batch
+path that skips its override unless it declares the flag again.
+
+Each entry is a mapping of `store`'s arguments (`key`, `query`, `response`, `embedding`, and optionally `tenant_id`,
+`user_id`, `expires`, `metadata`, and `variant` on a backend that declares `SUPPORTS_VARIANT`). The same requirements
+as `store`: replace by scope, `None` as `"global"`, `metadata` checked before anything is written. If `store_many`
+raises, `Cache.set_many` stores that batch again one entry at a time (safe because a store replaces) and reports each
+entry that still fails.
+
+Shipped: `QdrantBackend` (one `upsert`) and `SQLiteBackend` (one transaction).
 
 ### `ENFORCES_TENANT_ISOLATION` class attribute
 

@@ -66,6 +66,26 @@ from sulci import __version__
 from sulci.errors import SulciErasureError
 
 
+def _error_code(body) -> Optional[str]:
+    """oss-0079: the public error envelope's ``error`` code (top level, or under ``detail`` for a bare FastAPI
+    HTTPException), or None."""
+    if not isinstance(body, dict):
+        return None
+    code = body.get("error")
+    if not isinstance(code, str) and isinstance(body.get("detail"), dict):
+        code = body["detail"].get("error")
+    return code if isinstance(code, str) else None
+
+
+def _retry_after(resp) -> float:
+    """oss-0079: seconds to wait before retrying a rate-limited request: the Retry-After header, at most 30 s;
+    10 s when there is none or it is not a number of seconds."""
+    try:
+        return max(0.0, min(30.0, float(resp.headers.get("Retry-After", "10"))))
+    except (TypeError, ValueError):
+        return 10.0
+
+
 def _user_path(user_id) -> str:
     """``/v1/cache/user/<id>`` with the id as ONE path segment the gateway decodes once.
 
@@ -309,6 +329,71 @@ class SulciCloudBackend:
         Before 0.9.3 a non-2xx answer (e.g. ``503 erasure_incomplete``) was not checked.
         """
         return self._erase("clear", lambda: "/v1/cache/clear")
+
+    #: oss-0079: how long one POST /v1/cache/warm may take (the gateway embeds up to 100 texts one call at a time).
+    WARM_TIMEOUT = 120.0
+    #: oss-0079: a warm chunk refused by the per-address rate limit (429 rate_limit_exceeded) is retried this many
+    #: times, after the gateway's Retry-After (at most 30 s; 10 s when it gives none).
+    WARM_RATE_LIMIT_RETRIES = 3
+
+    def remote_warm(self, items: list, *, user_id: Optional[str] = None):
+        """oss-0079: one ``POST /v1/cache/warm`` for ``items`` (at most 100, already checked by ``Cache.set_many``,
+        each ``{query, response, metadata, usage, variant}``). Returns ``(stored, failed, stop)``: ``stored`` the
+        positions in ``items`` the gateway stored, ``failed`` ``(position, reason)`` for the rest, and ``stop`` an error
+        code when every later chunk would be refused for the same reason (the warm allowance, the key), else None.
+
+        Unlike ``remote_set`` this reports, and raises in two cases: ``sulci.warm.WarmUnavailableError`` when the
+        gateway has no such route (404; nothing is stored, and there is no fallback to ``/v1/cache/set``), and
+        ``ValueError`` when the gateway refuses the request as invalid (422), which ``set_many``'s own checks should
+        have made impossible. Never logs the items' text."""
+        import time as _time
+        from sulci.warm import WarmUnavailableError, wire_item
+
+        body: dict = {"items": [wire_item(it) for it in items]}
+        if user_id is not None:
+            body["user_id"] = user_id
+        n = len(items)
+        for attempt in range(self.WARM_RATE_LIMIT_RETRIES + 1):
+            try:
+                resp = self._client.post("/v1/cache/warm", json=body, timeout=httpx.Timeout(self.WARM_TIMEOUT))
+            except Exception as e:
+                return [], [(i, type(e).__name__) for i in range(n)], None
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
+            status = resp.status_code
+            code = _error_code(data)
+            if status == 429 and code != "warm_limit_reached" and attempt < self.WARM_RATE_LIMIT_RETRIES:
+                _time.sleep(_retry_after(resp))
+                continue
+            break
+        if status == 404:
+            raise WarmUnavailableError(
+                f"{self._base_url} has no POST /v1/cache/warm (HTTP 404): this gateway predates cache warming. "
+                f"Nothing was stored. (set_many does not fall back to one /v1/cache/set per item.)")
+        if status == 422:
+            raise ValueError(f"set_many(): the gateway refused the request as invalid (422 {code or 'error'})")
+        if 200 <= status < 300:
+            results = data.get("results") if isinstance(data, dict) else None
+            if not isinstance(results, list):
+                return [], [(i, "unexpected_response") for i in range(n)], None
+            stored, failed, seen = [], [], set()
+            for r in results:
+                i = r.get("index") if isinstance(r, dict) else None
+                if not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < n or i in seen:
+                    continue
+                seen.add(i)
+                if r.get("stored") is True:
+                    stored.append(i)
+                else:
+                    failed.append((i, str(r.get("error") or "not_stored")))
+            failed.extend((i, "unexpected_response") for i in range(n) if i not in seen)
+            return stored, failed, None
+        reason = code or f"http_{status}"
+        # A refusal every later chunk shares stops the warm: the allowance, the key, the plan.
+        stop = reason if (status in (401, 402, 403) or code == "warm_limit_reached") else None
+        return [], [(i, reason) for i in range(n)], stop
 
     def _erase(self, operation, make_path) -> dict:
         """One DELETE. Returns the gateway's answer when it confirms the erasure — a 2xx answer whose
