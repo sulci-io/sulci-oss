@@ -304,6 +304,12 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: pytest tests/test_observe.py tests/test_observe_exact_repeats.py -v --tb=short
 
+      # oss-0079: cache warming — Cache.set_many, AsyncCache.aset_many, sulci-warm, POST /v1/cache/warm (faked), and
+      # Qdrant's replace-on-store (deterministic point ids).
+      - name: Cache warming
+        if: needs.changes.outputs.code == 'true'
+        run: pytest tests/test_warm.py -v --tb=short
+
       - name: Test AsyncCache
         if: needs.changes.outputs.code == 'true'
         run: pytest tests/test_async_cache.py -v --tb=short

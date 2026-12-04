@@ -20,6 +20,7 @@ import importlib
 import time as _time
 import warnings as _warnings
 from typing import Optional, Callable, Any, Union
+from collections.abc import Mapping
 
 from sulci.context import ContextWindow
 from sulci.context import SessionStore as _BuiltinSessionStore
@@ -72,6 +73,9 @@ _MANAGED_TENANT_ID_REFUSED = (
     "was dropped without a word, so entries were shared across every tenant_id passed. Use one Sulci account per "
     "tenant. Nothing was read, written or sent."
 )
+
+# oss-0079: set_many's ttl_seconds default -- "the Cache's own", told apart from None ("never expires").
+_USE_CACHE_TTL = object()
 
 
 class _ProtocolAdaptedSessionStore:
@@ -1343,6 +1347,190 @@ class Cache:
         """
         self._set(query, response, tenant_id=tenant_id, user_id=user_id, session_id=session_id, metadata=metadata,
                   plan=plan, standalone=standalone, usage=usage, variant=variant)
+
+    def set_many(
+        self,
+        items:       Any,
+        *,
+        tenant_id:   Optional[str] = None,
+        user_id:     Optional[str] = None,
+        ttl_seconds: Any           = _USE_CACHE_TTL,
+        plan:        Optional[str] = None,
+        batch_size:  Optional[int] = None,
+    ):
+        """
+        Warm the cache: store many question-answer pairs at once (oss-0079). Returns a ``sulci.warm.WarmResult``
+        (``stored``, ``failed`` as ``(index, reason)``, ``duplicates``).
+
+        ``items`` is an iterable of mappings ``{query, response, metadata?, variant?, usage?}``. Every item is checked
+        first, with ``set``'s rules, and ONE bad item refuses the whole call (``TypeError`` / ``ValueError`` naming its
+        index) before anything is embedded, stored or sent. A store that fails after that is recorded against its item
+        in ``failed`` and the rest carry on.
+
+        A warmed entry is **standalone**: there is no ``session_id``, so the follow-up rule never applies. One scope per
+        call: ``tenant_id``, and ``user_id`` only on a ``Cache(personalized=True)`` -- otherwise ``ValueError``, where
+        ``set`` would drop it silently and publish a user's answer to the whole tenant. **Re-warming replaces**: the
+        same question (and variant) in the same scope replaces its entry on SQLite, Redis, Chroma and Qdrant; FAISS
+        and Milvus add a second one. The same question twice in one call keeps the last (counted in ``duplicates``).
+
+        ``ttl_seconds``: the entries' lifetime, default the Cache's own; ``None`` never expires. Self-hosted only.
+        ``batch_size``: items per batch -- per ``embed_batch`` call and store (self-hosted, default 64), or per request
+        on the managed backend (default 100, at most 100), which sends ``POST /v1/cache/warm`` and REPORTS what the
+        gateway stored -- unlike ``set``, it is not fire-and-forget. A gateway without that route raises ``sulci.warm.WarmUnavailableError`` and
+        nothing is stored (no fallback to ``/v1/cache/set``). ``variant`` and ``ttl_seconds`` are ``TypeError`` there.
+
+        A backend whose class declares ``SUPPORTS_STORE_MANY = True`` (Qdrant, SQLite) gets each batch in one
+        ``store_many`` call; any other gets ``store`` per item. ``store_many`` is not part of the ``Backend``
+        protocol. In observe mode the entries are stored and nothing is recorded in the observe file (warming is not
+        traffic). One ``set`` event is emitted per stored entry, as ``set`` emits.
+        """
+        from sulci.warm import (WarmResult, check_item, dedupe, managed_chunks, MANAGED_MAX_ITEMS)
+
+        # The checks, all before anything is embedded, stored or sent.
+        refuse_reserved_scope(tenant_id, user_id, personalized=self.personalized)
+        if user_id is not None and not self.personalized:
+            raise ValueError("set_many(): user_id needs Cache(personalized=True); without it the entries would be "
+                             "served to every user (set() drops user_id there; set_many refuses)")
+        if self._is_remote_transport and tenant_id is not None:
+            raise TypeError("set_many(): " + _MANAGED_TENANT_ID_REFUSED)
+        if batch_size is None:
+            batch_size = MANAGED_MAX_ITEMS if self._is_remote_transport else 64
+        elif isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+            raise ValueError(f"set_many(): batch_size must be a positive int, got {batch_size!r}")
+        if ttl_seconds is _USE_CACHE_TTL:
+            ttl_seconds = self.ttl_seconds
+        elif self._is_remote_transport:
+            raise TypeError("set_many(): ttl_seconds is not supported on the managed backend; entries live for the "
+                            "deployment's TTL (24 h on Sulci Cloud): re-warm on a schedule")
+        elif ttl_seconds is not None and (isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int)
+                                          or ttl_seconds < 0):
+            raise ValueError(f"set_many(): ttl_seconds must be a non-negative int or None, got {ttl_seconds!r}")
+        if isinstance(items, (str, bytes, Mapping)):
+            raise TypeError("set_many(): items must be an iterable of mappings, not a single "
+                            f"{type(items).__name__}")
+        checked = [check_item(i, it) for i, it in enumerate(items)]
+        for i, it in enumerate(checked):
+            if it["variant"] is not None:
+                try:
+                    self._check_variant("set_many", it["variant"])
+                except TypeError as exc:
+                    raise TypeError(f"set_many(): item {i}: {exc}") from None
+        kept, duplicates = dedupe(checked)
+        result = WarmResult(duplicates=duplicates)
+        if not kept:
+            return result
+        uid = user_id if self.personalized else None
+
+        if self._is_remote_transport:
+            warm = getattr(self._backend, "remote_warm", None)
+            if not callable(warm):
+                raise TypeError(f"set_many(): the managed transport {type(self._backend).__name__} has no remote_warm")
+            for chunk in managed_chunks(kept, min(batch_size, MANAGED_MAX_ITEMS)):
+                stored_idx, failures, stop = warm([it for _, it in chunk], user_id=uid)
+                for pos in stored_idx:
+                    result.stored += 1
+                    self._emit_set_event(tenant_id, uid, plan)
+                for pos, reason in failures:
+                    result.failed.append((chunk[pos][0], reason))
+                if stop:
+                    # The gateway refused for a reason later chunks share (the warm allowance): say so for each.
+                    done = {i for i, _ in chunk}
+                    rest = [i for i, _ in kept if i not in done and i > chunk[-1][0]]
+                    result.failed.extend((i, stop) for i in rest)
+                    break
+            result.failed.sort()
+            return result
+
+        expires_for = (lambda: time.time() + ttl_seconds) if ttl_seconds else (lambda: None)
+        batched = self._backend_supports_store_many()
+        for start in range(0, len(kept), batch_size):
+            chunk = kept[start:start + batch_size]
+            try:
+                vecs = self._embedder.embed_batch([it["query"] for _, it in chunk])
+                if len(vecs) != len(chunk):
+                    raise ValueError(f"embed_batch returned {len(vecs)} vectors for {len(chunk)} texts")
+            except Exception as exc:
+                _log.warning("sulci.Cache.set_many: a batch of %d was not embedded (%s)", len(chunk),
+                             type(exc).__name__)
+                result.failed.extend((i, type(exc).__name__) for i, _ in chunk)
+                continue
+            expires = expires_for()
+            entries = []
+            for (i, it), vec in zip(chunk, vecs):
+                entry = {"key": hashlib.sha256(it["query"].encode()).hexdigest()[:16], "query": it["query"],
+                         "response": it["response"], "embedding": vec, "tenant_id": tenant_id, "user_id": uid,
+                         "expires": expires, "metadata": it["metadata"]}
+                if it["variant"] is not None:
+                    entry["variant"] = it["variant"]
+                entries.append((i, entry))
+            written = None
+            if batched:
+                try:
+                    self._backend.store_many([e for _, e in entries])
+                    written = [i for i, _ in entries]
+                except Exception as exc:
+                    # Replace semantics make the per-item retry safe: an item already written is written again.
+                    _log.warning("sulci.Cache.set_many: store_many failed (%s); storing the batch item by item",
+                                 type(exc).__name__)
+            if written is None:
+                written = []
+                for i, e in entries:
+                    try:
+                        self._backend.store(**e)
+                        written.append(i)
+                    except Exception as exc:
+                        result.failed.append((i, type(exc).__name__))
+            for _ in written:
+                result.stored += 1
+                self._emit_set_event(tenant_id, uid, plan)
+        result.failed.sort()
+        return result
+
+    def _backend_supports_store_many(self) -> bool:
+        """oss-0079: whether the backend's ``store_many`` may be used. As ``_backend_supports_variant``: the class flag
+        ``SUPPORTS_STORE_MANY`` must be exactly True in the class that defines ``store`` AND in the one that defines
+        ``store_many``, so a subclass that overrides ``store`` (sulci-platform's ClockedQdrantBackend does) is never
+        handed a batch path that skips its override."""
+        cls = type(self._backend)
+        if getattr(cls, "SUPPORTS_STORE_MANY", False) is not True or not callable(getattr(self._backend,
+                                                                                         "store_many", None)):
+            return False
+        for name in ("store", "store_many"):
+            owner = next((k for k in cls.__mro__ if name in vars(k)), None)
+            if owner is not None and vars(owner).get("SUPPORTS_STORE_MANY") is not True:
+                return False
+        return True
+
+    def _emit_set_event(self, tenant_id, user_id, plan) -> None:
+        """oss-0079: the events one stored entry emits, as ``set`` emits them (legacy telemetry and the event sink).
+        Never raises."""
+        try:
+            if self._telemetry:
+                import sys
+                _sulci = sys.modules.get("sulci")
+                if _sulci is not None:
+                    _sulci._emit("cache.set", {
+                        "backend":         self.backend,
+                        "embedding_model": self.embedding_model,
+                        "threshold":       self.threshold,
+                        "context_window":  self.context_window,
+                        "latency_ms":      0.0,
+                    })
+        except Exception:
+            pass
+        try:
+            self._event_sink.emit(CacheEvent(
+                event_type      = "set",
+                tenant_id       = tenant_id,
+                user_id         = user_id,
+                session_id      = None,
+                backend_id      = self.backend,
+                embedding_model = self.embedding_model,
+                timestamp       = time.time(),
+                plan            = plan,
+            ))
+        except Exception:
+            pass
 
     def _backend_supports_variant(self) -> bool:
         """oss-0064: whether the backend really honours ``variant=``. The flag must be exactly True, AND every
