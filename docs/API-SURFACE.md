@@ -1,5 +1,10 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-03 against `sulci` **1.7.0** — `check_api_surface.py --show`, its output diffed against the
+same command at the tag `v1.6.0` (`7d85e6d`; each tree importing its own source): only the version banner differs,
+90 lines. 1.7.0's addition is the `SULCI_TELEMETRY` environment variable (oss-0077), which this surface does not
+enumerate; additive, hence a minor release. The 1.6.0 measurement follows.
+
 **Measured:** 2026-11-22 against `sulci` **1.6.0** — `check_api_surface.py --show`, its output diffed against the
 same command at the tag `v1.6.0rc1` (`63d39a1`; each tree importing its own source): only the version banner differs,
 90 lines. The 1.6.0rc1 measurement follows.

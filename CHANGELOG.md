@@ -8,6 +8,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.0] — 2026-12-03 — `SULCI_TELEMETRY=0`, and telemetry failures you can see
+
+A minor release: a new environment variable turns telemetry off; no public name was added or changed, so `Cache`,
+`sulci-proxy`, observe mode and the integrations are unchanged and a 1.6.0 setup behaves the same unless
+`SULCI_TELEMETRY` is set or `SULCI_GATEWAY` is blank. The entries below are oss-0077's (PR #221) and oss-0076's
+(PR #220). No release candidate (the owner's choice): both change telemetry only, and each was checked with the whole
+suite before it merged.
+
 ### Added
 
 - **`SULCI_TELEMETRY=0` turns telemetry off** (oss-0077). Until now the only off switch was in code (`telemetry=False` on
