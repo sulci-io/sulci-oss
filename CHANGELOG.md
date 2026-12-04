@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.8.0rc1] — 2026-12-04 — Release candidate: cache warming (`Cache.set_many`, `sulci-warm`), and Qdrant stores that replace
+
+A minor release: `Cache.set_many`, `AsyncCache.aset_many`, the `sulci.warm` module and the `sulci-warm` console script
+are new, and nothing existing was removed or renamed. One behaviour changes: on Qdrant (and so on Sulci Cloud, once
+its gateway pins this release) storing the same question again in the same scope replaces its entry instead of adding
+a second one, as the `Backend` protocol always said. The entries below are oss-0079's (PR #223). Sulci Cloud's
+`POST /v1/cache/warm`, which `set_many` calls on the managed backend, is not live yet: until it is, `set_many` there
+raises `WarmUnavailableError` and stores nothing.
+
 ### Added
 
 - **Cache warming: `Cache.set_many`, `AsyncCache.aset_many` and `sulci-warm`** (oss-0079). Fill the cache from a FAQ
