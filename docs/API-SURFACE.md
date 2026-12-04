@@ -1,5 +1,9 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-04 against `sulci` **1.8.0** — `check_api_surface.py --show`, its output diffed against the
+same command at the tag `v1.8.0rc1` (each tree importing its own source): only the version banner differs, 93 lines.
+The 1.8.0rc1 measurement follows.
+
 **Measured:** 2026-12-04 against `sulci` **1.8.0rc1** — `check_api_surface.py --show`, its output diffed against the
 same command at the tag `v1.7.0` (`baea28e`; each tree importing its own source): besides the version banner, the
 differing lines are the new `set_many` on `Cache` and `aset_many` and the `set_many` passthrough on `AsyncCache`
