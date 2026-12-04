@@ -1,5 +1,12 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-04 against `sulci` **1.8.0rc1** — `check_api_surface.py --show`, its output diffed against the
+same command at the tag `v1.7.0` (`baea28e`; each tree importing its own source): besides the version banner, the
+differing lines are the new `set_many` on `Cache` and `aset_many` and the `set_many` passthrough on `AsyncCache`
+(oss-0079, cache warming: the 📌 rows below), 93 lines against 90. New module `sulci.warm` and console script
+`sulci-warm`, which this surface does not enumerate. Additive, hence a minor release; `QdrantBackend.store` now
+replaces an entry stored again under the same question and scope (`docs/protocols.md`). The 1.7.0 measurement follows.
+
 **Measured:** 2026-12-03 against `sulci` **1.7.0** — `check_api_surface.py --show`, its output diffed against the
 same command at the tag `v1.6.0` (`7d85e6d`; each tree importing its own source): only the version banner differs,
 90 lines. 1.7.0's addition is the `SULCI_TELEMETRY` environment variable (oss-0077), which this surface does not
