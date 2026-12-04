@@ -83,9 +83,19 @@ llamaindex = ["llama-index-core>=0.10.0"]
 # situation as llamaindex. Measured 2026-08-11.
 #
 # mcp 1.x is NOT supported: its FastMCP entry point was removed in 2.0.
+#
+# oss-0082: opentelemetry-api is CAPPED <1.46.0 for the proxy. FastAPI 0.165
+# requires opentelemetry-api (>=1.44.0, unconditionally) and its ASGI telemetry
+# calls `_logs.get_logger(...)` with arguments 1.46.0 no longer takes: every
+# request through sulci-proxy raised TypeError. 1.46.0 was published
+# 2026-12-04 17:20 UTC; PR #225's CI went red on 3.10-3.12 within the hour
+# (3.9 has no FastAPI). Measured: tests/test_proxy.py 31 of 39 fail with
+# 1.46.0, 39 pass with 1.45.3 (FastAPI 0.165.1). The cap is in TWO places,
+# like litellm's: the `proxy` extra and `all`. Lift both together, once a
+# FastAPI or OpenTelemetry release works together (tests/test_dependency_caps.py).
 mcp      = ["mcp>=2.0.0"]
 litellm  = ["litellm>=1.90.0,<1.97.0"]
-proxy    = ["fastapi>=0.110.0", "uvicorn>=0.27.0", "httpx>=0.27.0"]
+proxy    = ["fastapi>=0.110.0", "uvicorn>=0.27.0", "httpx>=0.27.0", "opentelemetry-api<1.46.0"]
 all      = [
     "chromadb>=0.4.0",
     "qdrant-client>=1.10.0",
@@ -121,6 +131,7 @@ all      = [
     "litellm>=1.90.0,<1.97.0;   python_version >= '3.10'",
     "fastapi>=0.110.0;  python_version >= '3.10'",
     "uvicorn>=0.27.0;   python_version >= '3.10'",
+    "opentelemetry-api<1.46.0;  python_version >= '3.10'",
 ]
 dev = [
     # oss-0046: pytest 9.2 removed the FixtureManager attribute pytest-asyncio 0.21.1 reads, so every async-fixture

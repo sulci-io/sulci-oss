@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`sulci-proxy` works on a fresh install again: `opentelemetry-api` is capped below 1.46.0** (oss-0082).
+  FastAPI 0.165 requires `opentelemetry-api`, and its request telemetry calls `get_logger()` with arguments that
+  OpenTelemetry 1.46.0 (published 2026-12-04) no longer takes, so every request through `sulci-proxy` raised
+  `TypeError` on any environment that installed both. The `proxy` and `all` extras now carry
+  `opentelemetry-api<1.46.0`, beside the existing `litellm<1.97.0` cap; both are lifted together once upstream releases
+  work together. An environment that already has 1.46.0 needs `pip install "opentelemetry-api<1.46"` (or a reinstall
+  of `sulci[proxy]`). Tests: `tests/test_dependency_caps.py`, in CI's Caching proxy step.
+
 ## [1.8.0rc1] — 2026-12-04 — Release candidate: cache warming (`Cache.set_many`, `sulci-warm`), and Qdrant stores that replace
 
 A minor release: `Cache.set_many`, `AsyncCache.aset_many`, the `sulci.warm` module and the `sulci-warm` console script
