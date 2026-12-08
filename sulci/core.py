@@ -345,7 +345,7 @@ class Cache:
                          "chroma" | "qdrant" | "faiss" | "redis" | "sqlite" | "milvus"
         threshold:       Cosine similarity threshold (0.0–1.0). ``None`` (default, 0.10.1): 0.85
                          (``DEFAULT_THRESHOLD``) on a local backend; on the managed backend
-                         nothing is sent and the tenant's dashboard setting applies (default 0.65).
+                         nothing is sent and the tenant's dashboard setting applies (default 0.85).
         context_threshold:
                          Cosine similarity threshold applied ONLY to lookups
                          that actually blended prior turns (context_depth > 0).
@@ -918,7 +918,7 @@ class Cache:
                         how one call can apply a looser threshold to a question
                         with no history and a stricter one to a follow-up — the
                         managed gateway passes both (measured 2026-10-19: 0.65
-                        and 0.80). On the managed backend it is sent to the
+                        and 0.80; both default to 0.85 since 2026-12-07). On the managed backend it is sent to the
                         gateway, which applies it the same way.
             variant:    oss-0064. Optional. Only entries stored with ``set(..., variant=)`` equal to this string are
                         returned; without it, entries stored with any variant are never returned. For callers whose

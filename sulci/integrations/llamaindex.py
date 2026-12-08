@@ -26,7 +26,7 @@ Usage:
     Settings.llm = SulciCacheLLM(
         llm            = OpenAI(model="gpt-4o"),
         backend        = "sqlite",
-        threshold      = 0.75,
+        threshold      = 0.85,
         context_window = 4,
     )
 
@@ -143,7 +143,7 @@ class SulciCacheLLM(LLM):
             (default ``"chroma"``, ``sulci.Cache``'s).
         threshold (float):
             Cosine similarity cutoff 0–1 (default: ``0.85`` locally; the
-            tenant's setting on ``backend="sulci"``, else 0.65; 0.10.1).
+            tenant's setting on ``backend="sulci"``, else 0.85; 0.10.1).
         context_window (Optional[int]):
             Turns to remember per session. ``None`` (default): stateless
             locally; on ``backend="sulci"`` the tenant's setting (default 2).
@@ -161,7 +161,7 @@ class SulciCacheLLM(LLM):
         # Context-aware — RAG chatbot
         Settings.llm = SulciCacheLLM(
             llm=OpenAI(model="gpt-4o"), backend="sqlite",
-            context_window=4, threshold=0.75,
+            context_window=4, threshold=0.85,
         )
 
         # Managed Sulci Cloud

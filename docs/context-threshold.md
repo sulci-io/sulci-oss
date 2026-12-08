@@ -4,8 +4,8 @@
 
 | parameter | applies to | default |
 |---|---|---|
-| `threshold` | every lookup that did not blend (`context_depth == 0`) | `None` — 0.85 on a local backend; on `backend="sulci"` nothing is sent and the tenant's dashboard setting applies, else 0.65 (0.10.1) |
-| `context_threshold` | lookups that actually blended (`context_depth > 0`) | unset — locally falls back to `threshold`; on `backend="sulci"` the gateway uses the call's `threshold` if sent, else the tenant's setting, else 0.80 |
+| `threshold` | every lookup that did not blend (`context_depth == 0`) | `None` — 0.85 on a local backend; on `backend="sulci"` nothing is sent and the tenant's dashboard setting applies, else 0.85 (0.10.1) |
+| `context_threshold` | lookups that actually blended (`context_depth > 0`) | unset — locally falls back to `threshold`; on `backend="sulci"` the gateway uses the call's `threshold` if sent, else the tenant's setting, else 0.85 |
 
 ## Why two
 
@@ -82,7 +82,7 @@ applies the thresholds; the SDK sends what you set (0.10.2, oss-0037; read from
   declares it accepts the value (`ACCEPTS_CONTEXT_THRESHOLD`); a custom transport
   that does not is not sent it, and `Cache.get` warns once.
 - **`threshold`** is sent only when set — per call, else `Cache(threshold=)`;
-  unset, the tenant's Threshold applies (default 0.65).
+  unset, the tenant's Threshold applies (default 0.85).
 - **`context_window`** — how much history the gateway blends — is sent when set
   at construction or by assignment (`0` included, which turns blending off);
   unset, the tenant's Context window applies (default 2, at most 20).

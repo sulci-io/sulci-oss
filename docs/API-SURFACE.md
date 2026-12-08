@@ -209,7 +209,7 @@ from sulci import Cache
 
 cache = Cache(
     backend         = "chroma",    # chroma|sqlite|faiss|qdrant|redis|milvus|sulci
-    threshold       = None,        # 0.10.1: 0.85 locally; on "sulci", the tenant's setting (else 0.65)
+    threshold       = None,        # 0.10.1: 0.85 locally; on "sulci", the tenant's setting (else 0.85)
     embedding_model = "minilm",    # minilm|mpnet|bge|openai
     ttl_seconds     = 86400,       # 24h — entries DO expire by default; on "sulci" sent, not honoured (24 h)
     personalized    = False,
