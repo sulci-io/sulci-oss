@@ -206,7 +206,7 @@ Settings.llm = SulciCacheLLM(
 Settings.llm = SulciCacheLLM(
     llm            = OpenAI(model="gpt-4o"),
     backend        = "sqlite",
-    threshold      = 0.75,
+    threshold      = 0.85,
     context_window = 4,
 )
 Settings.llm.complete("How do I fix it?", session_id="conv-42")
@@ -554,7 +554,7 @@ passed to the constructor or per call, 0.85 included, is sent with every lookup 
 
 On `backend="sulci"`, `context_window` works the same way (0.10.2): a window you pass, `Cache(backend="sulci",
 context_window=2)`, is sent with every lookup; leave it out to use the Context window saved in your dashboard. With
-nothing saved, the gateway's defaults apply: threshold 0.65, context window 2, context threshold 0.80. The
+nothing saved, the gateway's defaults apply: threshold 0.85, context window 2, context threshold 0.85. The
 managed backend also treats a set in a session that already holds a turn as a follow-up: it records the turn but
 stores no entry, because words like "how do I fix it?" mean something only in their conversation. Pass
 `standalone=True` when the query stands on its own — a self-contained rewrite of the follow-up, or an agent prompt
@@ -861,7 +861,7 @@ from sulci import Cache
 
 cache = Cache(
     backend         = "chroma",     # chroma | sqlite | faiss | qdrant | redis | milvus | sulci
-    threshold       = None,         # cosine similarity cutoff (0–1); None = 0.85 on a local backend; on "sulci" none is sent: your dashboard setting, else 0.65
+    threshold       = None,         # cosine similarity cutoff (0–1); None = 0.85 on a local backend; on "sulci" none is sent: your dashboard setting, else 0.85
     embedding_model = "minilm",     # minilm | mpnet | bge | openai
     ttl_seconds     = 86400,        # 24h. None or 0 = no expiry. On "sulci" sent but not honoured: every entry lives 24 h
     personalized    = False,        # scope lookups to the user_id passed on get/set

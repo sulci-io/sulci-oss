@@ -106,7 +106,7 @@ class SulciCache(BaseCache):
                                 sulci.Cache's; name the one you installed)
                 threshold       Cosine similarity cutoff 0–1  (default: 0.85
                                 locally; the tenant's setting on "sulci",
-                                else 0.65)
+                                else 0.85)
                 embedding_model "minilm"|"mpnet"|"bge"|"openai"
                 ttl_seconds     Entry lifetime in seconds (None = no expiry)
                 context_window  No effect with the stock lookup (warns);
@@ -122,8 +122,8 @@ class SulciCache(BaseCache):
         # Self-hosted SQLite — zero infrastructure
         set_llm_cache(SulciCache(backend="sqlite"))
 
-        # A looser threshold
-        set_llm_cache(SulciCache(backend="sqlite", threshold=0.75))
+        # A stricter threshold
+        set_llm_cache(SulciCache(backend="sqlite", threshold=0.90))
 
         # Qdrant — production deployment
         set_llm_cache(SulciCache(backend="qdrant", ttl_seconds=86400))

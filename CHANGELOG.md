@@ -8,6 +8,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- **Sulci Cloud's defaults are 0.85** (oss-0083). Since 2026-12-07 the managed gateway defaults to 0.85 for plain
+  lookups and for lookups that blended history (sulci-platform 0662); it was 0.65 and 0.80. The docstrings of `Cache`,
+  `Cache.get`, the LangChain and LlamaIndex adapters, the README, `docs/API-SURFACE.md` and
+  `docs/context-threshold.md` say so. The adapters' and the README's LlamaIndex examples use 0.85 instead of 0.75, and
+  the LangChain example of another threshold is a stricter 0.90. No code changed.
+
 ## [1.8.0] — 2026-12-04 — Cache warming (`Cache.set_many`, `sulci-warm`), and Qdrant stores that replace
 
 1.8.0rc1, released, with one change after the release candidate: the `proxy` and `all` extras cap `opentelemetry-api`
