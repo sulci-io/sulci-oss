@@ -109,6 +109,9 @@ def build_fingerprint(
     derived information about the machine (no MAC, no hostname, no
     path). Reversing the fingerprint to identify a user requires
     knowing their machine_id, which never leaves the local config.
+    ``SULCI_MACHINE_ID`` (oss-0084) replaces the uuid with a value the
+    user chooses, used verbatim here; a guessable value plus a known
+    config can be confirmed from the fingerprint, so it is not a secret.
 
     Stability: a config change (e.g. ``backend='chroma'`` →
     ``backend='qdrant'``) intentionally produces a new fingerprint.

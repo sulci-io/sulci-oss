@@ -1012,6 +1012,26 @@ Telemetry is opt-in (see *Sulci Cloud* above for the one rule). When enabled:
   backend, embedding model, threshold and context window. The `machine_id` is a
   `uuid4` generated once and stored in `~/.sulci/config` (mode 0600); no
   hostname, MAC or path.
+- **Containers: `SULCI_MACHINE_ID`.** A container whose home directory doesn't
+  survive a restart gets a new `machine_id`, so a new fingerprint (a new row on
+  your Deployments page), at every start. Set `SULCI_MACHINE_ID` to keep one
+  identity (from 1.9.0, oss-0084), or mount `~/.sulci` on a volume.
+  - Set one value per logical deployment, e.g. `checkout-api-prod`. Replicas
+    that serve the same traffic share one value, so one fingerprint. For a
+    Kubernetes StatefulSet whose pods should each be a row, use the pod name
+    (the downward API). Never use the hostname of a container that is replaced
+    on restart: it changes at every start.
+  - Up to 128 characters of `A-Z a-z 0-9 . _ : -`; a blank value counts as
+    unset. An invalid value is ignored with one WARNING (which gives its length,
+    never the value) and `~/.sulci/config` is used as before.
+  - Only the fingerprint is sent; the value itself never leaves the machine and
+    is never logged. It is not a secret either: don't put a secret or personal
+    data in it.
+  - When it is set, `~/.sulci/config` is not read or written for the machine id.
+    To keep a fingerprint you already have (and its label), copy the
+    `machine_id` from `~/.sulci/config` into `SULCI_MACHINE_ID`.
+  - A change of backend, embedding model, threshold or context window still
+    makes a new fingerprint, by design.
 - **Stale keys are refused.** A key persisted in `~/.sulci/config` more than
   90 days ago, or with no write timestamp, is ignored with a warning; pass
   `api_key=` once or re-run `sulci.connect(prompt=True)` to refresh it.
