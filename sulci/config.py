@@ -28,6 +28,9 @@ Design rules (do not relax without an ADR):
      filesystem path. The same machine running two unrelated installs
      in two unrelated venvs would produce the same id only because they
      share ``$HOME``, which is the desired "deployment identity" notion.
+     ``SULCI_MACHINE_ID`` (oss-0084) replaces it with a value the user
+     chooses; like the uuid, it is only ever hashed into the fingerprint
+     and is never sent or logged.
   4. **No locking.** The config is written by one local process at a
      time during normal use (``sulci.connect()`` and the first call to
      :func:`get_machine_id` after install). Last-write-wins is fine.
@@ -39,11 +42,15 @@ described in ``sulci/__init__.py``.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 import stat
 import uuid
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
+
+log = logging.getLogger(__name__)
 
 
 # ── Paths ─────────────────────────────────────────────────────────────────────
@@ -161,22 +168,100 @@ def update(**fields: Any) -> bool:
     return save(data)
 
 
+# ── Machine id ────────────────────────────────────────────────────────────────
+
+# oss-0084: SULCI_MACHINE_ID sets the machine id for a deployment whose home
+# directory does not survive a restart (a container), so its fingerprint, and
+# any label set on it in Sulci, survive too. The value is used verbatim where the
+# uuid would be, so setting it to the uuid already in ~/.sulci/config keeps that
+# fingerprint. The character set leaves out "|", which build_fingerprint() uses
+# to join its parts, so a value cannot shift the other parts of the hash input.
+MACHINE_ID_ENV = "SULCI_MACHINE_ID"
+MACHINE_ID_MAX_LEN = 128
+_MACHINE_ID_RE = re.compile(r"[A-Za-z0-9._:-]+")
+
+# The id this process generated when ~/.sulci/config had none. Kept for the
+# life of the process so a config that cannot be written (a read-only home)
+# gives one fingerprint per process, not a new one at every flush (oss-0084).
+_process_machine_id: Optional[str] = None
+# One WARNING per process for an invalid SULCI_MACHINE_ID; one DEBUG line each
+# time the source of the id changes. Tests reset both (tests/conftest.py).
+_env_warned = False
+_logged_source: Optional[str] = None
+
+
+def _machine_id_from_env() -> Optional[str]:
+    """Return ``SULCI_MACHINE_ID`` if it is set and valid, else ``None``.
+
+    Trimmed; blank counts as unset. Valid: 1–128 characters of
+    ``A-Z a-z 0-9 . _ : -``. An invalid value logs one WARNING per process
+    giving the reason and the length, never the value, and is ignored. Never
+    raises.
+    """
+    global _env_warned
+    try:
+        raw = os.environ.get(MACHINE_ID_ENV)
+        if raw is None:
+            return None
+        value = raw.strip()
+        if not value:
+            return None
+        if len(value) > MACHINE_ID_MAX_LEN:
+            reason = "it is longer than %d characters" % MACHINE_ID_MAX_LEN
+        elif not _MACHINE_ID_RE.fullmatch(value):
+            reason = "it has characters other than A-Z, a-z, 0-9, '.', '_', ':' and '-'"
+        else:
+            return value
+        if not _env_warned:
+            _env_warned = True
+            log.warning(
+                "sulci: %s is ignored because %s (%d characters); the machine id "
+                "from ~/.sulci/config is used instead",
+                MACHINE_ID_ENV, reason, len(value),
+            )
+        return None
+    except Exception:
+        return None
+
+
+def _note_source(source: str) -> None:
+    global _logged_source
+    if source != _logged_source:
+        _logged_source = source
+        log.debug("sulci: telemetry machine id from %s", source)
+
+
 def get_machine_id() -> str:
     """Return a stable, anonymous ``machine_id`` for this install.
 
-    Generated on first call (a fresh ``uuid4``) and persisted to
-    ``~/.sulci/config``. Subsequent calls return the same value.
+    In order:
 
-    If the config is unwritable (read-only home, weird permissions, etc.)
-    we still return a UUID — but that UUID is process-local, not stable
-    across restarts. The fingerprint built on top of it will still be
-    valid (same shape, same bytes), it just won't deduplicate across
-    runs on the dashboard. A degraded but functional fallback.
+    1. ``SULCI_MACHINE_ID``, when set and valid (oss-0084). The config file
+       is then neither read nor written for the machine id.
+    2. The ``machine_id`` in ``~/.sulci/config``.
+    3. A fresh ``uuid4``, generated once per process and persisted to
+       ``~/.sulci/config``. If the config is unwritable (read-only home,
+       weird permissions, etc.) the same uuid is returned for the rest of
+       the process and the write is retried on the next call: stable within
+       the process, not across restarts. Before oss-0084 every call made a
+       new one, so a new fingerprint at every flush.
+
+    The value is only ever hashed into the fingerprint; it is never sent or
+    logged.
     """
+    global _process_machine_id
+    env_mid = _machine_id_from_env()
+    if env_mid is not None:
+        _note_source(MACHINE_ID_ENV)
+        return env_mid
     data = load()
     mid = data.get("machine_id")
     if isinstance(mid, str) and mid:
+        _note_source("~/.sulci/config")
         return mid
-    new_mid = uuid.uuid4().hex
-    update(machine_id=new_mid)   # may fail silently — that's OK
-    return new_mid
+    if _process_machine_id is None:
+        _process_machine_id = uuid.uuid4().hex
+    persisted = update(machine_id=_process_machine_id)   # may fail silently — that's OK
+    _note_source("a new id (saved to ~/.sulci/config)" if persisted
+                 else "a new id for this process (~/.sulci/config could not be written)")
+    return _process_machine_id

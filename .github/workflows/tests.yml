@@ -391,7 +391,7 @@ jobs:
       # silent. Run it before adding a suite.
       - name: Telemetry
         if: needs.changes.outputs.code == 'true'
-        run: pytest tests/test_telemetry.py tests/test_telemetry_gateway_override.py tests/test_telemetry_lifecycle.py tests/test_telemetry_post_failures.py tests/test_telemetry_env_off.py -v --tb=short
+        run: pytest tests/test_telemetry.py tests/test_telemetry_gateway_override.py tests/test_telemetry_lifecycle.py tests/test_telemetry_post_failures.py tests/test_telemetry_env_off.py tests/test_machine_id_env.py -v --tb=short
 
       - name: Connect and config
         if: needs.changes.outputs.code == 'true'

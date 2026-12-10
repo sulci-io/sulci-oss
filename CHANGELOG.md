@@ -8,6 +8,36 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.9.0] — 2026-12-10 — `SULCI_MACHINE_ID`: one deployment identity across container restarts
+
+A minor release: a new environment variable sets the machine id that the telemetry fingerprint is built from; no
+public name was added or changed, so `Cache`, `sulci-proxy`, observe mode and the integrations are unchanged, and a
+1.8.0 setup sends the same fingerprint unless `SULCI_MACHINE_ID` is set or its home directory can't be written. The
+entries below are oss-0084's and oss-0083's (PR #228). No release candidate: both change telemetry or documentation
+only, and oss-0084 was checked with every CI test step before it merged. Sulci Cloud's Deployments page (gateway
+1.9.0) pins this release.
+
+### Added
+
+- **`SULCI_MACHINE_ID` keeps one deployment identity across restarts** (oss-0084). The per-deployment fingerprint is a
+  hash of a machine id and the cache's settings, and the machine id was a `uuid4` kept in `~/.sulci/config`. A
+  container whose home directory doesn't survive a restart made a new one at every start, so a new row on the
+  Deployments page each time (223 in seven days on one account). When `SULCI_MACHINE_ID` is set (trimmed; up to 128
+  characters of `A-Z a-z 0-9 . _ : -`; blank counts as unset), it is the machine id, used verbatim where the uuid
+  would be, and `~/.sulci/config` is neither read nor written for it. Setting it to the `machine_id` already in
+  `~/.sulci/config` keeps that fingerprint. An invalid value is ignored with one WARNING per process on the `sulci`
+  logger, giving the reason and the length; the value is never logged or sent, only the 24-character fingerprint, in
+  the same eight-field payload. Set one value per logical deployment (README, *Telemetry and privacy*). Tests:
+  `tests/test_machine_id_env.py`, in CI's Telemetry step.
+
+### Fixed
+
+- **A home directory that can't be written no longer makes a new fingerprint every 30 seconds** (oss-0084).
+  `get_machine_id()` made a new `uuid4` at every call when it could not save it, and the telemetry flush calls it
+  every 30 seconds, so a read-only home sent a new fingerprint with every flush, not one per process as its docstring
+  said. The id it generates is now kept for the life of the process, and the save is retried on the next call. A
+  config written meanwhile by another process still wins.
+
 ### Documentation
 
 - **Sulci Cloud's defaults are 0.85** (oss-0083). Since 2026-12-07 the managed gateway defaults to 0.85 for plain

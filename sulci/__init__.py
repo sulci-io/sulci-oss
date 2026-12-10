@@ -39,8 +39,9 @@ Data never sent:
 The ``fingerprint`` field is a stable 24-char per-deployment hash —
 ``blake2b(machine_id || backend || embedding_model || threshold ||
 context_window, digest_size=12)``. The ``machine_id`` is a
-locally-generated ``uuid4`` persisted at ``~/.sulci/config``; it never
-leaves the local machine. See :func:`sulci.telemetry.build_fingerprint`.
+locally-generated ``uuid4`` persisted at ``~/.sulci/config``, or the value
+of ``SULCI_MACHINE_ID`` when that is set (oss-0084); it never leaves the
+local machine. See :func:`sulci.telemetry.build_fingerprint`.
 
 AsyncCache
 ----------

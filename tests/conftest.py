@@ -41,6 +41,9 @@ import os
 # Remove production-key leak vector for the entire test session.
 # Tests that need real telemetry must pass api_key= explicitly.
 os.environ.pop("SULCI_API_KEY", None)
+# oss-0084: a SULCI_MACHINE_ID in the developer's shell would replace the
+# machine id every config and telemetry test expects to come from ~/.sulci.
+os.environ.pop("SULCI_MACHINE_ID", None)
 
 
 # ── shared fixtures for the v0.9.0 integration suites ────────────────────
@@ -72,6 +75,17 @@ import pytest as _pytest  # noqa: E402
 from _fake_embedder import FakeEmbedder as _FakeEmbedder  # noqa: E402
 
 FakeEmbedder = _FakeEmbedder
+
+
+@_pytest.fixture(autouse=True)
+def _reset_machine_id_state():
+    """oss-0084: sulci.config keeps the id it generated, and whether it has
+    warned, for the life of the process. Each test starts without either."""
+    import sulci.config as _cfg
+    _cfg._process_machine_id = None
+    _cfg._env_warned = False
+    _cfg._logged_source = None
+    yield
 
 
 @_pytest.fixture
