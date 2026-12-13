@@ -1,5 +1,11 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-13 against `sulci` **1.11.0** — `check_api_surface.py --show`, its output diffed against the
+same command at `338c9f3` (1.10.0; each tree importing its own source): only the version banner differs. 1.11.0
+(oss-0088) changes what the LiteLLM adapter and the LangChain adapter (chat models) cache and adds the LiteLLM metadata
+keys `sulci_user_id` and `sulci_model`, none of which this surface enumerates. A behaviour change in a public surface,
+hence a minor release. The 1.10.0 measurement follows.
+
 **Measured:** 2026-12-13 against `sulci` **1.10.0** — `check_api_surface.py --show`, its output diffed against the
 same command at `0bf927d` (1.9.0 with oss-0085; each tree importing its own source): only the version banner differs,
 93 lines. 1.10.0 (oss-0086) changes what `sulci-proxy` and the LlamaIndex adapter's `chat` cache, adds the module

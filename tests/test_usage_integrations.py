@@ -250,17 +250,20 @@ def test_litellm_embedding_entry_carries_no_counts_silently(caplog):
     assert _sets(sent) and "usage" not in _sets(sent)[0] and "token counts" not in caplog.text
 
 
-def test_litellm_a_streamed_call_carries_no_counts():
-    """LiteLLM caches an assembled stream; its counts may be LiteLLM's own estimate — never sent."""
+def test_litellm_a_streamed_call_is_not_cached():
+    """oss-0088: a streamed call is never stored (the hosted route's rule; before 1.11.0 the assembled stream was
+    stored, without counts, since they may be LiteLLM's own estimate)."""
     cache, sent = _managed()
     _litellm(cache).set_cache("k", _litellm_value({"prompt_tokens": 70, "completion_tokens": 10}), stream=True, **MSG)
-    assert _sets(sent) and "usage" not in _sets(sent)[0]
+    assert _sets(sent) == []
 
 
-def test_litellm_more_than_one_choice_carries_no_counts():
+def test_litellm_more_than_one_choice_is_not_cached():
+    """oss-0088: a request for more than one choice is never stored (as the proxy since 1.10.0; before 1.11.0 one
+    choice was stored, without the call's counts)."""
     cache, sent = _managed()
     _litellm(cache).set_cache("k", _litellm_value({"prompt_tokens": 70, "completion_tokens": 40}), n=4, **MSG)
-    assert _sets(sent) and "usage" not in _sets(sent)[0]
+    assert _sets(sent) == []
 
 
 def test_proxy_more_than_one_choice_is_not_cached():

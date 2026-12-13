@@ -316,7 +316,7 @@ jobs:
 
       - name: Framework adapters
         if: needs.changes.outputs.code == 'true'
-        run: pytest tests/test_integrations_langchain.py -v --tb=short
+        run: pytest tests/test_integrations_langchain.py tests/test_langchain_chat_rules.py -v --tb=short
 
       # sulci[llamaindex] requires Python 3.10+ -- llama-index-core pulls banks,
       # which declares requires_python>=3.9 and uses 3.10-only syntax. The test
@@ -342,7 +342,7 @@ jobs:
 
       - name: LiteLLM cache adapter
         if: needs.changes.outputs.code == 'true' && matrix.python-version != '3.9'
-        run: pytest tests/test_integrations_litellm.py -v --tb=short
+        run: pytest tests/test_integrations_litellm.py tests/test_litellm_chat_rules.py -v --tb=short
 
       - name: Caching proxy
         if: needs.changes.outputs.code == 'true' && matrix.python-version != '3.9'

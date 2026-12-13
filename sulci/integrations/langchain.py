@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
+import re
 from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,40 @@ except ImportError as _lc_err:  # pragma: no cover
         "Install: pip install \"sulci[langchain]\"\n"
         "or:      pip install langchain-core"
     ) from _lc_err
+
+
+# oss-0088: LangChain's serialized message types → the chat completions roles sulci.chat_rules reads.
+_LC_ROLES = {"system": "system", "human": "user", "ai": "assistant", "tool": "tool", "function": "tool"}
+# A request whose model was bound to tools carries them in llm_string's parameters: ('tools', [...]).
+_LC_TOOLS = re.compile(r"\('(?:tools|functions)', \[(?!\])")
+
+
+def _lc_messages(prompt: str) -> Optional[list]:
+    """oss-0088: a chat model's ``prompt`` is ``langchain_core.load.dumps(messages)`` (ids cleared, so deterministic):
+    a JSON list of serialized messages. Returns them in the chat completions shape, or None when PROMPT is not one
+    (a completion LLM's plain prompt), which keeps 1.10.0's behaviour."""
+    if not isinstance(prompt, str) or not prompt.startswith("["):
+        return None
+    try:
+        items = json.loads(prompt)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(items, list) or not items:
+        return None
+    out = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("lc") != 1 or not isinstance(item.get("kwargs"), dict):
+            return None
+        kw = item["kwargs"]
+        kind = kw.get("type")
+        role = kw.get("role") if kind == "chat" else _LC_ROLES.get(kind)
+        if role is None:
+            return None
+        msg = {"role": role, "content": kw.get("content")}
+        if kw.get("tool_calls"):
+            msg["tool_calls"] = kw["tool_calls"]
+        out.append(msg)
+    return out
 
 
 class SulciCache(BaseCache):
@@ -205,6 +241,28 @@ class SulciCache(BaseCache):
 
     # ── BaseCache interface ────────────────────────────────────────────────────
 
+    def _scope(self, prompt: str, llm_string: str, cache: Any) -> tuple:
+        """oss-0088: (key, tenant_id, reason) for a lookup or a store. A chat model's request applies the rules of
+        Sulci Cloud's chat completions route (sulci.chat_rules): only a conversation's first question is cached, never
+        a follow-up's words, a question about one record or right now, personal details or a request offering tools,
+        and the system prompt is part of the scope (a tenant_id fingerprint locally; on backend="sulci", which cannot
+        take it into the key, such a request is not cached). key is None when the cache must not be used. A plain
+        prompt (a completion LLM) keeps 1.10.0's key."""
+        messages = _lc_messages(prompt)
+        if messages is None:
+            return prompt, None, None
+        from sulci import chat_rules
+        body: dict = {"messages": messages}
+        if _LC_TOOLS.search(llm_string or ""):
+            body["tools"] = ["(bound)"]
+        decision = chat_rules.classify(body)
+        if not decision.cacheable:
+            return None, None, decision.reason
+        fp = chat_rules.scope_fingerprint({"messages": messages})
+        if fp and getattr(cache, "_is_remote_transport", False):
+            return None, None, "fingerprint_on_managed"
+        return decision.query, (f"fp{fp}" if fp else None), None
+
     def lookup(
         self,
         prompt: str,
@@ -220,9 +278,18 @@ class SulciCache(BaseCache):
         try:
             # sulci.Cache.get() always returns a 3-tuple:
             # (response: str|None, similarity: float, context_depth: int)
-            response, similarity, depth = self._cache_for(llm_string).get(prompt)
+            cache = self._cache_for(llm_string)
+            key, tenant, reason = self._scope(prompt, llm_string, cache)
+            if key is None:
+                logger.debug("sulci lookup: not cached (%s)", reason)
+                return None
+            response, similarity, depth = cache.get(key, **({"tenant_id": tenant} if tenant else {}))
             if response is None:
                 return None
+            if key is not prompt:
+                from sulci import chat_rules
+                if not chat_rules.answer_allowed(key, response):
+                    return None   # oss-0088: B8's identifier guard, E42's answer never answers E24
             logger.debug(
                 "sulci HIT  sim=%.3f  depth=%d  prompt=%r",
                 similarity, depth, prompt[:60],
@@ -249,8 +316,24 @@ class SulciCache(BaseCache):
         if not return_val:
             return
         try:
-            self._cache_for(llm_string).set(prompt, return_val[0].text)
-            logger.debug("sulci SET  prompt=%r", prompt[:60])
+            cache = self._cache_for(llm_string)
+            key, tenant, reason = self._scope(prompt, llm_string, cache)
+            if key is None:
+                logger.debug("sulci update: not stored (%s)", reason)
+                return
+            text = return_val[0].text
+            if key is not prompt:
+                # oss-0088: a tool call, a refusal, an answer naming other identifiers and an answer with personal
+                # details are not stored (the proxy's store rules).
+                from sulci import chat_rules
+                message = getattr(return_val[0], "message", None)
+                if getattr(message, "tool_calls", None) or not (text or "").strip():
+                    return
+                if chat_rules.is_refusal(text) or not chat_rules.answer_allowed(key, text) \
+                        or chat_rules.personal_details(text):
+                    return
+            cache.set(key, text, **({"tenant_id": tenant} if tenant else {}))
+            logger.debug("sulci SET  prompt=%r", key[:60])
         except Exception:
             logger.warning("sulci update error — skipping store", exc_info=True)
 
