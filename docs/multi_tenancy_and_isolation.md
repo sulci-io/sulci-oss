@@ -136,7 +136,7 @@ means the shared scope (stored as `"global"`) and nothing else.
 | SulciCloudBackend | `False` — enforced **gateway-side** | the managed gateway scopes by the Sulci account the API key belongs to (every key on one account shares its cache) and the request's `user_id`; the flag reads `False` only because the OSS conformance suite cannot reach a gateway to verify it |
 
 Before 0.9.3 only Qdrant (and the managed gateway) enforced
-`tenant_id`; ❌ (corrected in 1.0.1: the managed gateway never saw a `tenant_id` — it isolates by API key only, and the
+`tenant_id`; ❌ (corrected in 1.0.1: the managed gateway never saw a `tenant_id` — it isolates by the Sulci account behind the API key (every key on one account shares one cache), and the
 SDK never sent one; see the correction under *From an LLM framework integration*) the other five accepted it and ignored it, and a lookup
 without `user_id` read every user's entries. Entries written before
 0.9.3 on Redis, FAISS and Milvus carry no tenant and match no scope;
