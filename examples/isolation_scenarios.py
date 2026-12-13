@@ -14,6 +14,9 @@ and checks it with an assert, so a change that breaks a promise fails here.
     3. Several businesses in one store: tenant_id (self-hosted only).
     4. Conversations: session_id; a follow-up is answered, not stored.
     5. Erasure: delete_user erases one customer and nothing else.
+    6. sulci-proxy (1.10.0): a chat app that sends no headers is not served
+       another conversation's follow-up, nor another user's answer. Needs
+       `pip install "sulci[proxy]"` (Python 3.10+); skipped without it.
 
 On Sulci Cloud (backend="sulci", api_key=...) scenarios 2, 4 and 5 read the
 same. Scenario 3 does not exist there: your Sulci account is the only
@@ -96,6 +99,38 @@ def main(embedding_model="minilm", root=None) -> None:
     assert cache.get("What plan am I on?", user_id="alice")[0] is None
     assert cache.get("How do I reset my password?")[0] == "Use the sign-in page."
     print(f"5. delete_user('alice') erased {counts} and left the shared answer")
+
+    # ── 6. sulci-proxy, a chat app that sends no headers (1.10.0) ────────────
+    try:
+        import json as _json
+        import httpx
+        from fastapi.testclient import TestClient
+        from sulci.proxy.app import build_app
+    except ImportError:
+        print('6. skipped: pip install "sulci[proxy]" (Python 3.10+) to run it')
+    else:
+        def upstream(req):   # a stand-in model: its answer repeats the conversation it was sent
+            body = _json.loads(req.content)
+            text = "ANSWER: " + " | ".join(str(m["content"]) for m in body["messages"] if m["role"] != "system")
+            return httpx.Response(200, json={"choices": [{"index": 0, "finish_reason": "stop",
+                                                          "message": {"role": "assistant", "content": text}}]})
+        proxy = TestClient(build_app(client=httpx.AsyncClient(transport=httpx.MockTransport(upstream)),
+                                     db_path=str(root / "proxy"), **opts))
+
+        def ask_proxy(messages, system=None):
+            msgs = ([{"role": "system", "content": system}] if system else []) + messages
+            r = proxy.post("/v1/chat/completions", json={"model": "m", "messages": msgs})
+            return r.headers["x-sulci-cache"], r.json()["choices"][0]["message"]["content"]
+
+        U = lambda t: {"role": "user", "content": t}          # noqa: E731
+        A = lambda t: {"role": "assistant", "content": t}     # noqa: E731
+        ask_proxy([U("My printer shows error E42"), A("..."), U("How do I fix it?")])
+        label, text = ask_proxy([U("My VPN will not connect"), A("..."), U("How do I fix it?")])
+        assert label == "miss-followup" and "printer" not in text
+        ask_proxy([U("What plan am I on?")], system="You help Alice (customer 1001).")
+        label, text = ask_proxy([U("What plan am I on?")], system="You help Bob (customer 2002).")
+        assert label == "miss" and "Alice" not in text
+        print("6. sulci-proxy: no other conversation's follow-up, no other user's answer, with no headers sent")
 
     print("All isolation scenarios held.")
 

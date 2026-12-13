@@ -1,5 +1,11 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-13 against `sulci` **1.10.0** — `check_api_surface.py --show`, its output diffed against the
+same command at `0bf927d` (1.9.0 with oss-0085; each tree importing its own source): only the version banner differs,
+93 lines. 1.10.0 (oss-0086) changes what `sulci-proxy` and the LlamaIndex adapter's `chat` cache, adds the module
+`sulci.chat_rules` and the proxy's `x-sulci-user-id` header, none of which this surface enumerates. A behaviour change
+in a public surface, hence a minor release. The 1.9.0 measurement follows.
+
 **Measured:** 2026-12-10 against `sulci` **1.9.0** — `check_api_surface.py --show`, its output diffed against the
 same command at the tag `v1.8.0` (`0bf7a96`; each tree importing its own source): only the version banner differs,
 93 lines. 1.9.0's addition is the `SULCI_MACHINE_ID` environment variable (oss-0084), which this surface does not
@@ -769,8 +775,14 @@ any surface that a buyer reads.
 
 **The chat cache key is the last user message**, not the message list. The list
 grows every turn with system prompt and history, which would make the key
-change on every call and never hit. If no `USER` role is present the fallback
-key is every message's content joined with spaces.
+change on every call and never hit. Since 1.10.0 (oss-0086) `chat` applies
+`sulci.chat_rules` first: without `session_id`, only a conversation's first
+question is looked up or stored; follow-up words, questions about one record or
+right now, and personal details are never cached; the system prompt is part of
+the scope (a `tenant_id` derived from it on a local backend; on the managed
+backend a chat with a system prompt is not cached); refusals and answers
+naming other identifiers are not stored. A chat the rules turn away goes to the
+wrapped LLM untouched.
 
 `session_id` is popped out of `**kwargs` before the call reaches the wrapped
 LLM and passed to `Cache.set` — so context-aware behaviour is available through

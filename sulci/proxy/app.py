@@ -68,6 +68,20 @@ DESIGN DECISIONS, so they are not re-litigated
    saved), on a local backend too. A stream is never looked up and is counted as skipped. Refused with
    ``--backend sulci``: there the key's Observe mode in the dashboard does it.
 
+8. **The hosted chat route's rules (1.10.0, oss-0086).** ``sulci.chat_rules`` decides, per request, whether the cache
+   may be used at all, as Sulci Cloud's chat completions route does on the server. Without ``x-sulci-session-id`` only
+   a conversation's first question is looked up or stored: before 1.10.0 a request carrying earlier turns was keyed
+   on its last user message alone, so a chat app that only set a base URL could be served another conversation's
+   follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
+   Follow-up words, questions about one record or right now, personal details anywhere in the request, streams and
+   requests offering tools never touch the cache; refusals, answers naming other identifiers and answers carrying
+   personal details are never stored; a hit naming other identifiers is turned away. The system prompt and the
+   answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
+   ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
+   ``x-sulci-user-id`` scopes to one end user (a proxy-built Cache is personalized; an injected one that is not
+   answers the header with 400). ``x-sulci-reason`` says why a response skipped the cache. With
+   ``x-sulci-session-id`` the first-question rule gives way to the library's session rules (oss-0086 D3).
+
 ⚠️  CORRECTNESS WARNING — the one that matters in CI.
     A cached answer is keyed on the prompt. The repository is not in the
     prompt. A cached "the auth module looks fine" from three commits ago is a
@@ -97,6 +111,7 @@ except ImportError as _px_err:  # pragma: no cover
     ) from _px_err
 
 from sulci import Cache
+from sulci import chat_rules
 from sulci._usage import accepts_usage, checked_usage
 from sulci.sessions.errors import SulciSessionError
 
@@ -272,7 +287,15 @@ def build_app(
             "build_app() takes either an existing `cache` or `**cache_kwargs`, "
             "not both."
         )
+    # oss-0086: a proxy-built Cache is personalized, so x-sulci-user-id scopes. A request without the header uses
+    # user_id=None, the shared scope, exactly as an unpersonalized Cache did: nothing changes for it.
+    if cache is None:
+        cache_kwargs.setdefault("personalized", True)
     sulci_cache = cache if cache is not None else Cache(**cache_kwargs)
+    personalized = bool(getattr(sulci_cache, "personalized", False))
+    # Cache.get's accept= (oss-0064) on a plain local Cache; the managed backend refuses it, and a subclass may not take
+    # it, so there the identifier guard runs on the returned hit instead.
+    can_accept = type(sulci_cache).get is Cache.get and "get" not in vars(sulci_cache)
     # 1.0.1 (G33): the managed backend's partition is the Sulci account behind the API key. Model scoping cannot exist there (it was a
     # tenant_id, never sent): share across models and say so. A tenant header is refused per request below.
     managed = bool(getattr(sulci_cache, "_is_remote_transport", False))
@@ -364,24 +387,60 @@ def build_app(
                                   "code": "sulci_tenant_unsupported"}})
             return JSONResponse(payload, status_code=400, headers={"x-sulci-cache": "refused"})
 
+        # oss-0086: x-sulci-user-id scopes the lookup and the store to one user. A Cache that is not personalized would
+        # ignore it and serve one user's answer to another: refused, before anything goes upstream.
+        user = (request.headers.get("x-sulci-user-id") or "").strip() or None
+        if user and not personalized:
+            message = ("x-sulci-user-id needs a personalized Cache (Cache(personalized=True)); this proxy was given one "
+                       "that is not, so the header would be ignored. Nothing was sent upstream.")
+            payload = ({"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+                       if path.endswith("/messages") else
+                       {"error": {"message": message, "type": "invalid_request_error",
+                                  "code": "sulci_user_unsupported"}})
+            return JSONResponse(payload, status_code=400, headers={"x-sulci-cache": "refused"})
+
         if not isinstance(body, dict) or body.get("stream"):
             # 1.5.0 (oss-0070): an observed proxy counts the call it never looked up.
             if observing:
                 sulci_cache._observe_note("stream" if isinstance(body, dict) else "unreadable_body")
             return await _passthrough(request, upstream, path, raw)
 
-        prompt = extract_prompt(body)
         tenant, session = _scope(request, body)
         model = str(body.get("model") or "")
+        # oss-0086: the hosted chat route's rules (sulci.chat_rules). A request the cache may not answer is forwarded
+        # and nothing is stored; x-sulci-cache says which kind and x-sulci-reason why.
+        shaped = chat_rules.request_shape(body, "anthropic" if path.endswith("/messages") else "openai")
+        decision = chat_rules.classify(shaped, standalone=_standalone(request), in_session=bool(session))
+        fp = chat_rules.scope_fingerprint(shaped)
+        if decision.cacheable and fp:
+            if managed:
+                # oss-0086 D2 (a): the managed backend refuses tenant_id, so the system prompt and settings cannot be
+                # part of the scope there. Not cached rather than shared across system prompts.
+                decision = chat_rules.Decision(False, chat_rules.BYPASS, "fingerprint_on_managed")
+            else:
+                tenant = f"{tenant}::fp{fp}" if tenant else f"fp{fp}"
+        prompt = decision.query if decision.cacheable else None
+        skip = None if decision.cacheable else (decision.label, decision.reason)
+        if skip and observing:
+            sulci_cache._observe_note(decision.reason or "uncacheable")
+        guard_reason = None
 
         if prompt:
             try:
-                hit, similarity, depth = sulci_cache.get(
-                    prompt, tenant_id=tenant, session_id=session
-                )
+                get_kw = dict(tenant_id=tenant, session_id=session)
+                if user:
+                    get_kw["user_id"] = user
+                if can_accept and not managed:
+                    # oss-0086: B8's identifier guard inside the lookup, so a turned-away hit counts as a miss.
+                    get_kw["accept"] = lambda response, _sim, _q=prompt: chat_rules.answer_allowed(_q, response)
+                hit, similarity, depth = sulci_cache.get(prompt, **get_kw)
             except Exception as exc:
                 logger.warning("sulci lookup failed, forwarding: %s", exc)
                 hit, similarity, depth = None, 0.0, 0
+            if hit is not None and not chat_rules.answer_allowed(prompt, hit):
+                # The managed backend, or a Cache subclass: the guard runs on the returned hit (the gateway has
+                # already counted it as a hit). Forwarded, and the fresh answer stored only if it passes the guard.
+                hit, guard_reason = None, "identifier_guard"
             observed = sulci_cache._observe_label() if observing else None
             if hit is not None:
                 return JSONResponse(
@@ -417,6 +476,11 @@ def build_app(
             if k.lower() not in _STRIP_RESPONSE_HEADERS
         }
         headers["x-sulci-cache"] = "miss"
+        if skip:
+            headers["x-sulci-cache"] = skip[0]
+            headers["x-sulci-reason"] = skip[1]
+        elif guard_reason:
+            headers["x-sulci-reason"] = guard_reason
         if prompt and observed:
             headers["x-sulci-observe"] = observed.replace("_", "-")   # 1.5.0: would-hit / would-miss / would-refuse
 
@@ -427,6 +491,21 @@ def build_app(
                 payload = None
             if isinstance(payload, dict) and is_cacheable_response(payload):
                 text = text_of(payload)
+                # oss-0086: never store a refusal, an answer naming other identifiers than the question, or one that
+                # carries personal details (the hosted route's store rules).
+                why_not = None
+                if text:
+                    if chat_rules.is_refusal(text):
+                        why_not = "refusal"
+                    elif not chat_rules.answer_allowed(prompt, text):
+                        why_not = "identifier_guard"
+                    else:
+                        detail = chat_rules.personal_details(text)
+                        why_not = f"answer_{detail}" if detail else None
+                if why_not:
+                    headers["x-sulci-cache"] = "miss-uncacheable"
+                    headers["x-sulci-reason"] = why_not
+                    text = None
                 if text:
                     try:
                         # oss-0051: standalone from the header; and, for a plain Cache, whether the reply was stored
@@ -445,12 +524,17 @@ def build_app(
                         if usage is not None and (plain or accepts_usage(sulci_cache.set)):
                             kw["usage"] = usage
                         if plain:
+                            if user:
+                                kw["user_id"] = user
                             _stored, reason = sulci_cache._set(
                                 prompt, text, tenant_id=tenant, session_id=session, with_reason=True, **kw
                             )
                             if reason in _SKIP_LABELS:
                                 headers["x-sulci-cache"] = _SKIP_LABELS[reason]
+                                headers["x-sulci-reason"] = reason
                         else:
+                            if user:
+                                kw["user_id"] = user
                             sulci_cache.set(prompt, text, tenant_id=tenant, session_id=session, **kw)
                     except SulciSessionError as exc:
                         if getattr(exc, "reason", None) in _SKIP_LABELS:
