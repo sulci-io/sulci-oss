@@ -6,7 +6,15 @@ Before oss-0086 the adapter keyed a chat on its last user message alone, so with
 conversation's follow-up answer, or one user's answer under another's system prompt, could be served. Offline: a mock
 LLM that answers with the conversation it was given, and the fake embedder.
 """
+import sys
+
 import pytest
+
+# As tests/test_integrations_llamaindex.py: on 3.9, llama-index-core's dependency banks raises TypeError at import
+# (3.10 syntax), which importorskip does not catch; publish.yml's 3.9 gate runs `pytest tests/` and the collection
+# error failed it (PR #231). tests.yml already leaves the LlamaIndex step out on 3.9.
+if sys.version_info < (3, 10):
+    pytest.skip("sulci[llamaindex] requires Python 3.10+ (banks uses 3.10 syntax)", allow_module_level=True)
 
 pytest.importorskip("llama_index.core")
 from llama_index.core.base.llms.types import ChatMessage, ChatResponse, CompletionResponse, LLMMetadata, MessageRole  # noqa: E402

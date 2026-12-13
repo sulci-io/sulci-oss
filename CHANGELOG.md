@@ -44,6 +44,9 @@ The entries below are oss-0086's and oss-0085's.
   backend, and a chat with a system prompt is not cached on the managed backend.
   `test_integrations_llamaindex.py`'s `test_uses_last_user_message_as_key`, which asserted 1.9.0's sharing across
   system prompts, is now `test_system_prompt_is_part_of_the_key`.
+  The new `tests/test_llamaindex_chat_rules.py` skips itself below Python 3.10, as that file does (oss-0087): on 3.9
+  llama-index-core's dependency `banks` fails at import with a `TypeError`, and the release gate's 3.9 job collects
+  `tests/` whole.
 
 ### Added
 
