@@ -170,6 +170,12 @@ has no effect there. 📌 Since 0.10.1, passing a non-zero `context_window` to t
 per-call `session_id=`, or call `Cache.cached_call(..., session_id=...)` directly
 (see *Context-Aware Blending* below for what blending does and does not do).
 
+**Chat models (1.11.0).** A chat model's request applies Sulci Cloud's chat completions rules, as `sulci-proxy`
+does: only a conversation's first question is cached and keyed, never a follow-up, a question about one record or
+right now, personal details or a model bound to tools, and the system prompt is part of the scope, so two users'
+system prompts never share an answer. On `backend="sulci"` a request with a system prompt is not cached. A completion
+LLM's plain prompt keeps its key.
+
 ```python
 from langchain_core.globals import set_llm_cache
 from sulci.integrations.langchain import SulciCache
@@ -371,6 +377,14 @@ caches are wired. Pass the conversation id as
 `metadata={"sulci_standalone": True}` to store a follow-up that stands on its
 own (LlamaIndex: `complete(..., session_id=..., standalone=True)`; MCP:
 `cache_store(..., standalone=true)`).
+
+**What it caches (1.11.0).** A chat call applies Sulci Cloud's chat completions rules: only a conversation's
+first question is cached and keyed (with `sulci_session_id`, the session's rules); follow-ups, questions about one
+record or right now, personal details, tools, `n` > 1 and streams are not; the system prompt is part of the scope (not
+cached on `backend="sulci"`). `metadata={"sulci_user_id": ...}` keeps one end user's answers apart. LiteLLM does not
+tell a sync lookup which model a call is for, so answers are shared across models unless you pass
+`metadata={"sulci_model": ...}` (or one adapter per model); the adapter says so once. Before 1.11.0 the default
+`namespace_by_model=True` meant a sync call was never served.
 
 
 ## ⚠️ The MCP, proxy, LiteLLM and LlamaIndex extras need Python 3.10+

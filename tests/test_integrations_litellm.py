@@ -123,7 +123,8 @@ def test_similarity_is_zero_on_a_miss(adapter):
 
 
 def test_unserialisable_value_is_dropped_not_raised(adapter):
-    adapter.set_cache("k", {"fn": lambda: 1}, messages=MESSAGES)
+    # oss-0088: a chat call stores only a chat answer, so the value carries one, beside a field json cannot encode.
+    adapter.set_cache("k", {**VALUE, "fn": lambda: 1}, messages=MESSAGES)
     # json.dumps(default=str) stringifies the lambda rather than raising, so
     # this stores; the contract that matters is that it does not explode.
     assert adapter.get_cache("k", messages=MESSAGES) is not None
@@ -153,10 +154,12 @@ def test_async_pipeline_writes_every_entry(cache):
 # ── scoping ──────────────────────────────────────────────────────────────
 def test_namespace_by_model_keeps_models_apart(cache):
     # 0.9.3: every backend enforces the namespace (before, SQLite accepted and ignored it).
+    # oss-0088 (D6): the model comes from metadata={"sulci_model": ...}. LiteLLM passes `model` to the store but not to
+    # a sync lookup, so this test's former `model=` kwarg on get_cache described a call LiteLLM never makes.
     a = SulciLiteLLMCache(cache, namespace_by_model=True)
-    a.set_cache("k1", VALUE, messages=MESSAGES, model="model-a")
-    assert a.get_cache("k1", messages=MESSAGES, model="model-a") == VALUE
-    assert a.get_cache("k1", messages=MESSAGES, model="model-b") is None
+    a.set_cache("k1", VALUE, messages=MESSAGES, model="model-a", metadata={"sulci_model": "model-a"})
+    assert a.get_cache("k1", messages=MESSAGES, metadata={"sulci_model": "model-a"}) == VALUE
+    assert a.get_cache("k1", messages=MESSAGES, metadata={"sulci_model": "model-b"}) is None
 
 
 def test_namespace_off_shares_across_models(cache):

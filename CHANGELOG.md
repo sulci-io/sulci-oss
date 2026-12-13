@@ -8,6 +8,61 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-13 — the LiteLLM and LangChain adapters keep system prompts, conversations and users apart
+
+A minor release with a **behaviour change**: `SulciLiteLLMCache` and `SulciCache` (LangChain chat models) now apply the
+rules Sulci Cloud's chat completions route applies on the server, as `sulci-proxy` and the LlamaIndex adapter do since
+1.10.0. They cache less in conversations and across system prompts, by design, and the LiteLLM adapter's default now
+caches sync calls at all. No public name changed (`docs/API-SURFACE.md`: only the version banner moved). oss-0088.
+
+### Fixed
+
+- **The LiteLLM adapter's default never served a sync call.** LiteLLM hands a cache backend's sync lookup only
+  `messages`, `input` and `metadata` (`Cache._get_safe_cache_lookup_kwargs`, litellm 1.96.2 and 1.113.4), but the store
+  every kwarg. With `namespace_by_model=True` (the default) the adapter stored under the model and looked up under
+  nothing, so a sync `litellm.completion` was never answered from the cache (reproduced end to end with
+  `mock_response`); async calls were. The adapter's tests passed `model=` to `get_cache` directly, a call LiteLLM never
+  makes, and its end-to-end tests ran with `namespace_by_model=False`. The model now comes from
+  `metadata={"sulci_model": ...}`, which both sides see; a call without it shares across models and the adapter says
+  so once per process (`namespace_by_model=False` silences it). Entries stored by 1.10.0 under a model are not reached.
+
+### Changed
+
+- **`SulciLiteLLMCache` (chat calls, `messages`)** applies `sulci.chat_rules`. Until 1.11.0 it embedded every
+  message's content joined, the system prompt included, so with MiniLM one question under two users' system prompts
+  scored 0.88-0.97 (M1, 2026-12-13) and Alice's answer was served to Bob. Now:
+  - **only a conversation's first question** is looked up or stored, and the key is that question; with
+    `metadata={"sulci_session_id": ...}` the library's session rules apply instead;
+  - follow-up words, questions about one record or right now, personal details anywhere in the request, offered
+    tools, `n` > 1 and streams never touch the cache (tools, `n` and `stream` are checked at store: LiteLLM's sync
+    lookup does not see them);
+  - **the system prompt is part of the scope** (a fingerprint in the `tenant_id`, from the messages, which both sides
+    see); on `backend="sulci"`, which cannot take it into the key, such a call is not cached;
+  - tool calls, refusals, answers naming other identifiers than the question and answers carrying personal details are
+    never stored, and a hit naming other identifiers is turned away.
+  The Responses-API / embeddings `input` path keeps 1.10.0's behaviour. Single-question calls with no system prompt
+  keep their key.
+- **`SulciCache` (LangChain chat models)** applies the same rules. A chat model hands the cache
+  `langchain_core.load.dumps(messages)`; the adapter reads the messages back, keys on the first question, puts the
+  system prompt in the scope and treats a model bound to tools (`llm_string`'s `tools`) as offering tools. A plain
+  prompt (a completion LLM) keeps its key. Every chat-model entry stored by 1.10.0 is keyed on the JSON and is not
+  reached. Subclasses that override `lookup` (as `examples/langchain_example.py` does) are untouched.
+- `tests/test_integrations_litellm.py`: `test_namespace_by_model_keeps_models_apart` uses `metadata={"sulci_model"}`;
+  `test_unserialisable_value_is_dropped_not_raised` stores a chat answer beside the unencodable field.
+  `tests/test_usage_integrations.py`: a streamed LiteLLM call and one with `n` > 1 are now not stored at all
+  (`test_litellm_a_streamed_call_is_not_cached`, `test_litellm_more_than_one_choice_is_not_cached`), as the proxy's since
+  1.10.0; before, they were stored without token counts.
+
+### Added
+
+- **`metadata={"sulci_user_id": ...}`** on the LiteLLM adapter: one end user's answers. An adapter-built `Cache` is now
+  `personalized=True`; a call without it uses the shared scope as before. With an injected `Cache` that is not
+  personalized, such a call is not cached (said once) rather than shared.
+- **`metadata={"sulci_model": ...}`** on the LiteLLM adapter: keeps models apart with `namespace_by_model=True`.
+- `tests/test_litellm_chat_rules.py` (11) and `tests/test_langchain_chat_rules.py` (8): system prompts, conversations,
+  first questions, records/tools/refusals, the identifier guard, users, the managed backend, the model scope, and end
+  to end through `litellm.completion` and a LangChain chat model. On 1.10.0's adapters 15 of the 19 fail.
+
 ## [1.10.0] — 2026-12-13 — `sulci-proxy` and the LlamaIndex chat adapter keep conversations and users apart
 
 A minor release with a **behaviour change**: `sulci-proxy` and `SulciCacheLLM.chat` now apply the rules Sulci Cloud's

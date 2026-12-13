@@ -52,6 +52,21 @@ Token counts (1.3.0, oss-0053): on the managed backend (``backend="sulci"``)
     those without a ``usage``). A response whose counts cannot be read is
     stored without them. Local backends are sent none (they store no counts).
 
+Conversations, system prompts and users (1.11.0, oss-0088): a chat call (``messages``) applies the rules of Sulci
+    Cloud's chat completions route (``sulci.chat_rules``), as ``sulci-proxy`` and the LlamaIndex adapter do since
+    1.10.0. Without a session only a conversation's first question is looked up or stored; follow-up words,
+    questions about one record or right now, personal details anywhere in the request, offered tools, ``n`` > 1 and
+    streams never touch the cache; the system prompt is part of the scope (on ``backend="sulci"``, which cannot take
+    it into the key, such a call is not cached); refusals and answers naming other identifiers are never stored.
+    ``metadata={"sulci_user_id": ...}`` scopes to one end user (an adapter-built ``Cache`` is ``personalized=True``).
+    The Responses-API / embeddings ``input`` path keeps 1.10.0's behaviour.
+
+⚠️  MEASURED 2026-12-13 (litellm 1.96.2 and 1.113.4): a SYNC call's lookup gets only ``messages``/``input`` and
+    ``metadata`` (``Cache._get_safe_cache_lookup_kwargs``); the store and the async lookup get every kwarg. So the
+    scope uses only what both sides see. Until 1.11.0, ``namespace_by_model`` scoped the store by the model and the
+    sync lookup by nothing, and a sync call was never served. The model now comes from
+    ``metadata={"sulci_model": ...}``; without it answers are shared across models, and the adapter says so once.
+
 ⚠️  The `key` argument LiteLLM passes to `get_cache`/`set_cache` is a hash of
     the whole request, so it is useless as a semantic lookup. The prompt
     arrives in `kwargs["messages"]` (chat) or `kwargs["input"]` (Responses
@@ -150,6 +165,53 @@ def _prompt_from_kwargs(**kwargs: Any) -> Optional[str]:
     return prompt or None
 
 
+def _chat_messages(messages: Any) -> list:
+    """oss-0088: LiteLLM's messages (dicts or pydantic objects) as the chat completions shape sulci.chat_rules reads."""
+    out = []
+    for m in messages or []:
+        if isinstance(m, dict):
+            role, content, calls = m.get("role"), m.get("content"), m.get("tool_calls")
+        else:
+            role, content, calls = getattr(m, "role", None), getattr(m, "content", None), getattr(m, "tool_calls", None)
+        msg = {"role": role, "content": content}
+        if calls:
+            msg["tool_calls"] = calls
+        out.append(msg)
+    return out
+
+
+def _answer(value: Any) -> tuple:
+    """oss-0088: (text, is_tool_call) of what LiteLLM caches — ``{"timestamp": ..., "response": <JSON>}``, or the
+    response itself. (None, False) when there is no chat answer to read (an embedding, a shape not known)."""
+    v = value
+    if isinstance(v, bytes):
+        v = v.decode("utf-8", "replace")
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except (json.JSONDecodeError, ValueError):
+            return v, False
+    if isinstance(v, dict) and "response" in v and "choices" not in v:
+        v = v["response"]
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except (json.JSONDecodeError, ValueError):
+                return v, False
+    if hasattr(v, "model_dump"):
+        v = v.model_dump()
+    if not isinstance(v, dict):
+        return None, False
+    choices = v.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return None, False
+    msg = choices[0].get("message") or {}
+    return msg.get("content"), bool(msg.get("tool_calls") or msg.get("function_call"))
+
+
+_USER_UNSUPPORTED = object()
+
+
 class SulciLiteLLMCache(BaseCache):
     """
     Context-aware semantic cache for LiteLLM, backed by Sulci.
@@ -157,9 +219,12 @@ class SulciLiteLLMCache(BaseCache):
     Args:
         cache: An existing :class:`sulci.Cache`, or None to build one.
         namespace_by_model: When True (default), a response cached for one
-            model is never served for another — the model name becomes the
-            Sulci ``tenant_id``. Set False to share across models, which is
-            cheaper and occasionally wrong. 1.0.1: on the managed backend
+            model is never served for another — the model name becomes part
+            of the Sulci ``tenant_id``. 1.11.0: LiteLLM does not pass the model
+            to a sync lookup, so the model is read from
+            ``metadata={"sulci_model": ...}``; a call without it shares across
+            models, and the adapter says so once per process. Set False to
+            share across models and silence that. 1.0.1: on the managed backend
             (``backend="sulci"``) models cannot be kept apart — the Sulci account
             behind the API key is the only partition — so it is turned off
             there with a warning.
@@ -186,6 +251,10 @@ class SulciLiteLLMCache(BaseCache):
                 "SulciLiteLLMCache() takes either an existing `cache` or "
                 "`**cache_kwargs`, not both."
             )
+        # oss-0088 (D3): an adapter-built Cache is personalized, so metadata={"sulci_user_id": ...} scopes; a call
+        # without it uses the shared scope, exactly as an unpersonalized Cache did.
+        if cache is None:
+            cache_kwargs.setdefault("personalized", True)
         self.sulci: Cache = cache if cache is not None else Cache(**cache_kwargs)
         # 1.0.1 (G33): the model was the tenant_id, which the managed backend never sent — answers were shared across
         # models while namespace_by_model said otherwise. It now refuses a tenant_id (TypeError), which this adapter
@@ -201,13 +270,76 @@ class SulciLiteLLMCache(BaseCache):
         self.namespace_by_model = namespace_by_model
         self.session_key = session_key
         self._usage_warned = False   # oss-0053: say once that counts could not be read, not on every set
+        self._model_warned = False   # oss-0088: say once that a call without sulci_model shares across models
+        self._user_warned = False    # oss-0088: say once that sulci_user_id needs a personalized Cache
 
     # ── helpers ──────────────────────────────────────────────────────────
     def _tenant(self, **kwargs: Any) -> Optional[str]:
+        """The model scope. oss-0088 (D6): from ``metadata={"sulci_model": ...}``, which LiteLLM hands a sync lookup
+        as well as the store; ``kwargs["model"]`` reaches only the store and the async lookup, so scoping by it
+        stored under the model and looked up under nothing (no sync call was ever served)."""
         if not self.namespace_by_model:
             return None
-        model = kwargs.get("model")
-        return str(model) if model else None
+        meta = kwargs.get("metadata") or {}
+        model = meta.get("sulci_model") if isinstance(meta, dict) else None
+        if model:
+            return str(model)
+        if not self._model_warned:
+            self._model_warned = True
+            logger.warning(
+                "SulciLiteLLMCache: LiteLLM does not pass the model to a cache lookup, so answers are shared across "
+                "models. Pass metadata={'sulci_model': <model>} on calls whose models must not share, or "
+                "namespace_by_model=False to silence this."
+            )
+        return None
+
+    def _user(self, **kwargs: Any) -> Any:
+        """oss-0088 (D3): ``metadata={"sulci_user_id": ...}``. With a Cache that is not personalized the id would be
+        ignored and the answer shared, so the call is not cached instead (said once)."""
+        meta = kwargs.get("metadata") or {}
+        user = meta.get("sulci_user_id") if isinstance(meta, dict) else None
+        if not user:
+            return None
+        if not getattr(self.sulci, "personalized", False):
+            if not self._user_warned:
+                self._user_warned = True
+                logger.warning(
+                    "SulciLiteLLMCache: metadata['sulci_user_id'] needs a Cache built with personalized=True; "
+                    "those calls are not cached."
+                )
+            return _USER_UNSUPPORTED
+        return str(user)
+
+    def _scope(self, **kwargs: Any) -> tuple:
+        """oss-0088: (key, scope kwargs for Cache.get/set, reason). key is None when the cache must not be used;
+        reason says why. A chat call (``messages``) applies sulci.chat_rules; an ``input`` call keeps 1.10.0's key."""
+        messages = kwargs.get("messages")
+        session = self._session(**kwargs)
+        if not messages:
+            prompt = _prompt_from_kwargs(**kwargs)
+            if prompt is None:
+                return None, {}, "no_prompt"
+            return prompt, {"tenant_id": self._tenant(**kwargs), "session_id": session}, None
+        from sulci import chat_rules
+        msgs = _chat_messages(messages)
+        body: dict = {"messages": msgs}
+        for field in ("tools", "functions", "n", "stream"):   # seen by the store only; a sync lookup never sees them
+            if field in kwargs:
+                body[field] = kwargs[field]
+        decision = chat_rules.classify(body, standalone=self._standalone(**kwargs), in_session=bool(session))
+        if not decision.cacheable:
+            return None, {}, decision.reason
+        fp = chat_rules.scope_fingerprint({"messages": msgs})   # the system prompt: both sides see the messages
+        if fp and getattr(self.sulci, "_is_remote_transport", False):
+            return None, {}, "fingerprint_on_managed"
+        user = self._user(**kwargs)
+        if user is _USER_UNSUPPORTED:
+            return None, {}, "user_unsupported"
+        parts = [p for p in (self._tenant(**kwargs), f"fp{fp}" if fp else None) if p]
+        scope = {"tenant_id": "::".join(parts) if parts else None, "session_id": session}
+        if user:
+            scope["user_id"] = user
+        return decision.query, scope, None
 
     def _standalone(self, **kwargs: Any) -> bool:
         """oss-0051: ``metadata={"sulci_standalone": True}`` stores this call's answer even when its session already
@@ -258,18 +390,20 @@ class SulciLiteLLMCache(BaseCache):
 
     # ── BaseCache contract ───────────────────────────────────────────────
     def get_cache(self, key: str, **kwargs: Any) -> Any:
-        prompt = _prompt_from_kwargs(**kwargs)
+        prompt, scope, reason = self._scope(**kwargs)
         if prompt is None:
+            logger.debug("sulci get_cache: not cached (%s)", reason)
             return None
         try:
-            resp, similarity, _depth = self.sulci.get(
-                prompt,
-                tenant_id=self._tenant(**kwargs),
-                session_id=self._session(**kwargs),
-            )
+            resp, similarity, _depth = self.sulci.get(prompt, **scope)
         except Exception as exc:
             logger.warning("sulci get_cache failed, treating as miss: %s", exc)
             return None
+        if resp is not None and kwargs.get("messages"):
+            from sulci import chat_rules
+            text, _tool = _answer(resp)
+            if isinstance(text, str) and not chat_rules.answer_allowed(prompt, text):
+                resp = None   # oss-0088: B8's identifier guard, E42's answer never answers E24
 
         # LiteLLM's own semantic caches surface the score this way; match it
         # so existing dashboards keep working.
@@ -279,9 +413,20 @@ class SulciLiteLLMCache(BaseCache):
         return self._decode(resp)
 
     def set_cache(self, key: str, value: Any, **kwargs: Any) -> None:
-        prompt = _prompt_from_kwargs(**kwargs)
+        prompt, scope, reason = self._scope(**kwargs)
         if prompt is None:
+            logger.debug("sulci set_cache: not stored (%s)", reason)
             return
+        if kwargs.get("messages"):
+            # oss-0088: a tool call, a refusal, an answer naming other identifiers and an answer with personal
+            # details are not stored (the proxy's store rules).
+            from sulci import chat_rules
+            text, tool_call = _answer(value)
+            if tool_call or not isinstance(text, str) or not text.strip():
+                return
+            if chat_rules.is_refusal(text) or not chat_rules.answer_allowed(prompt, text) \
+                    or chat_rules.personal_details(text):
+                return
         try:
             payload = (
                 value
@@ -296,13 +441,7 @@ class SulciLiteLLMCache(BaseCache):
             usage = self._usage(value, **kwargs)   # oss-0053
             if usage is not None and accepts_usage(self.sulci.set):
                 extra["usage"] = usage
-            self.sulci.set(
-                prompt,
-                payload,
-                tenant_id=self._tenant(**kwargs),
-                session_id=self._session(**kwargs),
-                **extra,
-            )
+            self.sulci.set(prompt, payload, **scope, **extra)
         except SulciSessionError as exc:
             logger.warning("sulci set_cache: the conversation turn was not recorded: %s", exc)   # says whether stored (oss-0049)
         except Exception as exc:
