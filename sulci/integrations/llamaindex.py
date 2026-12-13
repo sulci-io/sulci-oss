@@ -236,6 +236,25 @@ class SulciCacheLLM(LLM):
         # Fallback — join all content if no user message found
         return " ".join(str(m.content) for m in messages)
 
+    def _chat_scope(self, messages: Sequence[ChatMessage], session_id: Optional[str], standalone: bool):
+        """oss-0086: the hosted chat route's rules (sulci.chat_rules) for a chat call. Returns (key, tenant_id) when the
+        cache may be used, else (None, reason). An earlier turn without a session_id, a follow-up's words, a question
+        about one record or right now, personal details or a non-text message: answered by the LLM, never cached. The
+        system prompt is part of the scope (local backends); on the managed backend, which refuses tenant_id, a chat
+        with a system prompt is not cached rather than shared across system prompts."""
+        from sulci import chat_rules
+        body = {"messages": [{"role": getattr(m.role, "value", m.role),
+                              "content": m.content if isinstance(m.content, str) else None} for m in messages]}
+        decision = chat_rules.classify(body, standalone=standalone, in_session=bool(session_id))
+        if not decision.cacheable:
+            return None, decision.reason
+        fp = chat_rules.scope_fingerprint(body)
+        if not fp:
+            return decision.query, None
+        if getattr(self._get_cache(), "_is_remote_transport", False):
+            return None, "fingerprint_on_managed"
+        return decision.query, f"fp{fp}"
+
     @staticmethod
     def _pop_session_id(kwargs: dict) -> Optional[str]:
         """Extract and remove session_id from kwargs if present."""
@@ -300,10 +319,18 @@ class SulciCacheLLM(LLM):
         """
         session_id = self._pop_session_id(kwargs)
         extra      = self._pop_standalone(kwargs)
-        key        = self._last_user_message(messages)
+        key, scope = self._chat_scope(messages, session_id, bool(extra))
+        if key is None:
+            # oss-0086: not a question the cache may answer (scope holds the reason); the LLM answers, nothing is stored.
+            logger.debug("sulci chat() not cached: %s", scope)
+            return self.llm.chat(messages, **kwargs)
+        tenant = {"tenant_id": scope} if scope else {}
 
         try:
-            resp, sim, depth = self._get_cache().get(key, session_id=session_id)
+            from sulci import chat_rules
+            resp, sim, depth = self._get_cache().get(key, session_id=session_id, **tenant)
+            if resp is not None and not chat_rules.answer_allowed(key, resp):
+                resp = None   # oss-0086: B8's identifier guard, E42's answer never answers E24
             if resp is not None:
                 logger.debug(
                     "sulci HIT  sim=%.3f  depth=%d  key=%r",
@@ -322,9 +349,14 @@ class SulciCacheLLM(LLM):
         result = self.llm.chat(messages, **kwargs)
 
         try:
+            from sulci import chat_rules
             text = result.message.content or ""
+            # oss-0086: refusals, answers naming other identifiers and answers with personal details are not stored.
+            if text and (chat_rules.is_refusal(text) or not chat_rules.answer_allowed(key, text)
+                         or chat_rules.personal_details(text)):
+                text = ""
             if text:
-                self._get_cache().set(key, text, session_id=session_id, **extra)
+                self._get_cache().set(key, text, session_id=session_id, **extra, **tenant)
                 logger.debug("sulci SET  key=%r", key[:60])
         except SulciSessionError as exc:
             # oss-0049: the error's own words say whether the response was stored (a follow-up is not).

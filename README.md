@@ -284,18 +284,30 @@ export ANTHROPIC_BASE_URL=http://localhost:8787
 Serves `POST /v1/chat/completions` and `POST /v1/messages`, plus `/healthz`
 and `/stats`. Every response carries `x-sulci-cache: hit | miss |
 miss-followup | miss-session-unavailable | miss-uncacheable | bypass`; hits also carry
-`x-sulci-similarity`. The proxy's own `x-sulci-*` request headers are not forwarded upstream.
+`x-sulci-similarity`, and a response that skipped the cache says why in `x-sulci-reason`. The proxy's own `x-sulci-*`
+request headers are not forwarded upstream.
 
-Scope a lookup with the `x-sulci-tenant-id` and `x-sulci-session-id` headers.
+**What the proxy caches (1.10.0).** The rules of Sulci Cloud's chat completions route, applied here
+(`sulci.chat_rules`), so a chat app that only sets a base URL is safe without any header:
+- **Only a conversation's first question** is looked up and stored. A request carrying earlier turns (a user,
+  assistant or tool message before the last question) is answered upstream and not stored (`miss-followup`,
+  `not_first_turn`), and so is one whose question leans on what came before ("How do I fix it?", `followup_words`).
+- **Never cached** (`bypass`): questions about one person's record or about right now ("Where is my order?", "status
+  of", "today"), anything carrying an email address, phone or card number (the system prompt included), streams, and
+  requests that offer tools.
+- **Part of the key:** the system prompt and answer-shaping settings (`response_format`, `stop`, …; not `temperature`,
+  `top_p`, `seed` or `max_tokens`), besides the model. A request with neither keeps the key it had in 1.9.0.
+- **Never stored** (`miss-uncacheable`): refusals, an answer naming other identifiers than the question (an E42 answer
+  never answers E24), and an answer carrying personal details. A hit naming other identifiers is turned away too.
 
-> ⚠️ **A chat app should send both headers.** The proxy looks a request up by its last user message alone, and the
-> system prompt is not part of the key. Without `x-sulci-session-id` it can't tell a follow-up from a first question,
-> so a follow-up such as "How do I fix it?" can be served another conversation's answer. Without a per-user scope, an
-> answer about one user can be served to another, even when each user has a system prompt of their own. Send
-> `x-sulci-session-id` per conversation and, when answers depend on who is asking, a per-user `x-sulci-tenant-id`
-> (local backends only). A chat app that can only set a base URL and a key should use Sulci Cloud's chat completions
-> route instead (Pro and above), which applies these rules on the server
-> ([Customer Guide, section 6.6](https://sulci.io/documentation/customer-guide.html#isolation-account-customer-conversation)).
+Scope a lookup with headers: `x-sulci-user-id` for one end user's answers (the proxy builds its `Cache` with
+`personalized=True`; a request without the header uses the shared scope, as before), `x-sulci-tenant-id` (local
+backends), and `x-sulci-session-id` for a conversation. With `x-sulci-session-id` the library's session rules apply
+instead of the first-question rule: the lookup is blended with the conversation and an answer after its first turn is
+not stored (below). On `--backend sulci` a request with a system prompt or answer-shaping settings is not cached
+(`fingerprint_on_managed`): the managed backend cannot take them into the key. Send such apps to Sulci Cloud's chat
+completions route (Pro and above), which applies the same rules on the server
+([Customer Guide, section 6.6](https://sulci.io/documentation/customer-guide.html#isolation-account-customer-conversation)).
 
 In a session, a miss after the first turn is a follow-up: it is answered and
 recorded, not stored, and reads `miss-followup` (the rule since 1.1.1, the label since 1.2.0; on `--backend sulci`

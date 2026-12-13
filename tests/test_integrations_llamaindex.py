@@ -248,13 +248,17 @@ class TestChat:
         assert isinstance(result, ChatResponse)
         assert result.message.role == MessageRole.ASSISTANT
 
-    def test_uses_last_user_message_as_key(self, cache):
-        """System message prefix must not create a different cache entry."""
+    def test_system_prompt_is_part_of_the_key(self, cache):
+        """oss-0086 (F2 from 10-30): an answer written under one system prompt is not served under another, or under
+        none (1.9.0 keyed on the last user message alone). The same system prompt and question still hit."""
         sys_msg       = ChatMessage(role=MessageRole.SYSTEM, content="You are helpful.")
         msgs_with_sys = [sys_msg, USER_MSG]
-        cache.chat([USER_MSG])      # populate cache
+        cache.chat([USER_MSG])      # populate the entry with no system prompt
         _call_log.clear()
-        cache.chat(msgs_with_sys)   # same last user message — should hit
+        cache.chat(msgs_with_sys)   # same question, a system prompt: a different scope, so a miss
+        assert n_calls() == 1
+        _call_log.clear()
+        cache.chat(msgs_with_sys)   # same system prompt and question: a hit
         assert n_calls() == 0
 
     def test_cache_error_falls_through_to_llm(self, cache):

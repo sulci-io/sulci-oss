@@ -8,6 +8,57 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-12-13 — `sulci-proxy` and the LlamaIndex chat adapter keep conversations and users apart
+
+A minor release with a **behaviour change**: `sulci-proxy` and `SulciCacheLLM.chat` now apply the rules Sulci Cloud's
+chat completions route applies on the server, so they cache less, by design. Every request they now refuse to cache
+could be served a wrong answer before. No public name changed (`docs/API-SURFACE.md`: only the version banner moved).
+The entries below are oss-0086's and oss-0085's.
+
+### Changed
+
+- **`sulci-proxy` no longer serves another conversation's or another user's answer** (oss-0086). Until 1.10.0 the proxy
+  keyed a request on its last user message alone, and the 1.1.1 follow-up rule ran only when `x-sulci-session-id` was
+  sent. A chat app that only set a base URL sends the whole conversation and no header, so "How do I fix it?" in one
+  conversation was served the answer stored for another, and "What is my account balance?" under Bob's system prompt
+  was served Alice's (reproduced 2026-12-13). The proxy now applies `sulci.chat_rules`:
+  - **only a conversation's first question** is looked up or stored: a request carrying earlier turns is forwarded
+    and not stored (`miss-followup`, `x-sulci-reason: not_first_turn`). This also fixes a tool loop's final answer
+    being stored under the original question (F1 of 2026-10-30): the request after a tool call carries the tool's turn;
+  - **follow-up words** ("it", "that", "what about"…), **questions about one record or right now**, **personal
+    details** (an email address, phone or card number) anywhere in the request, **requests offering tools** and requests for more than one
+    choice (`n` > 1; before, one choice was stored) never touch the cache (`miss-followup` or `bypass`, with the reason);
+  - **the system prompt and answer-shaping settings** (`response_format`, `stop`, any field not on the ignore-list;
+    not `temperature`, `top_p`, `seed`, `user`, `metadata` or `max_tokens`) are part of the scope (F2 of 2026-10-30):
+    `tenant::model::fp<16 hex>` on a local backend. A request with neither keeps its 1.9.0 key, so an existing cache
+    keeps serving plain single-turn traffic. On `--backend sulci`, which refuses `tenant_id`, such a request is not
+    cached (`bypass`, `fingerprint_on_managed`); use Sulci Cloud's chat completions route for those apps;
+  - **refusals, answers naming other identifiers than the question, and answers carrying personal details** are never
+    stored (`miss-uncacheable`), and a hit naming other identifiers is turned away (B8's identifier guard: an E42
+    answer never answers E24);
+  - with **`x-sulci-session-id`** the library's session rules apply instead of the first-question rule (lookups blended
+    with the conversation; no answer stored after its first turn), and every other rule still applies;
+    `x-sulci-standalone: true` lifts the first-question and follow-up-word rules only.
+- **`SulciCacheLLM.chat` (LlamaIndex) applies the same rules** (oss-0086): it keyed on the last user message too.
+  A chat the rules turn away goes to the wrapped LLM untouched; the system prompt becomes a `tenant_id` scope on a local
+  backend, and a chat with a system prompt is not cached on the managed backend.
+  `test_integrations_llamaindex.py`'s `test_uses_last_user_message_as_key`, which asserted 1.9.0's sharing across
+  system prompts, is now `test_system_prompt_is_part_of_the_key`.
+
+### Added
+
+- **`x-sulci-user-id`** on `sulci-proxy`: one end user's answers. A proxy-built `Cache` is now `personalized=True`; a
+  request without the header uses the shared scope exactly as before. An injected `Cache` that is not personalized
+  answers the header with 400 (`refused`, `sulci_user_unsupported`) rather than ignoring it. Works on `--backend sulci`.
+- **`x-sulci-reason`** on every proxy response that skipped the cache: `not_first_turn`, `followup_words`,
+  `record_or_now`, `email`, `card_number`, `phone`, `context_email`…, `tools`, `fingerprint_on_managed`, `refusal`,
+  `identifier_guard`, `answer_email`…, `context_dependent`.
+- **`sulci.chat_rules`**: the hosted route's rules (`classify`, `router_blocks`, `personal_details`, `ids`,
+  `answer_allowed`, `followup_words`, `is_refusal`, `request_shape`, `scope_fingerprint`). Its patterns are the
+  gateway's; `tests/test_chat_rules_parity.py` holds them equal, string for string, on the 6,494-string corpus the
+  Salesforce package is already held to (`tests/fixtures/chat_rules_parity.json`).
+- `examples/isolation_scenarios.py` gains scenario 6: a chat app that sends no headers, through the proxy.
+
 ### Documentation
 
 - **The Quickstart says who shares answers** (oss-0085). A reader following the Quickstart built a shared cache and
@@ -23,6 +74,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   in the key, so a chat app that sends no `x-sulci-session-id` can be served another conversation's follow-up answer,
   and without a per-user scope another user's answer. The README now says to send both headers, or to use Sulci
   Cloud's chat completions route from an app that can only set a base URL and a key. No behaviour changes here.
+  Superseded in this release by oss-0086's rules (above): the README now describes what the proxy caches.
 - `docs/multi_tenancy_and_isolation.md`: the managed gateway isolates by the Sulci account behind the API key, not
   "by API key only".
 

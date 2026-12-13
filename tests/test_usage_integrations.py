@@ -263,13 +263,14 @@ def test_litellm_more_than_one_choice_carries_no_counts():
     assert _sets(sent) and "usage" not in _sets(sent)[0]
 
 
-def test_proxy_more_than_one_choice_is_stored_without_counts():
+def test_proxy_more_than_one_choice_is_not_cached():
+    """oss-0086: a request for more than one choice is never looked up or stored (the hosted route's rule; before
+    1.10.0 one choice was stored, without the call's counts)."""
     cache, sent = _managed()
     two = dict(OPENAI_REPLY, choices=OPENAI_REPLY["choices"] + [dict(OPENAI_REPLY["choices"][0], index=1)])
     c, _ = _proxy(cache, two)
-    c.post("/v1/chat/completions", json=dict(OPENAI_BODY, n=2))
-    body = _sets(sent)[0]
-    assert body["response"] == "It caches by meaning." and "usage" not in body
+    r = c.post("/v1/chat/completions", json=dict(OPENAI_BODY, n=2))
+    assert (r.headers["x-sulci-cache"], r.headers["x-sulci-reason"]) == ("bypass", "n") and _sets(sent) == []
 
 
 def test_proxy_wraps_decorated_set_without_usage_still_stores():
