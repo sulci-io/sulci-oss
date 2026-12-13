@@ -287,6 +287,16 @@ miss-followup | miss-session-unavailable | miss-uncacheable | bypass`; hits also
 `x-sulci-similarity`. The proxy's own `x-sulci-*` request headers are not forwarded upstream.
 
 Scope a lookup with the `x-sulci-tenant-id` and `x-sulci-session-id` headers.
+
+> ⚠️ **A chat app should send both headers.** The proxy looks a request up by its last user message alone, and the
+> system prompt is not part of the key. Without `x-sulci-session-id` it can't tell a follow-up from a first question,
+> so a follow-up such as "How do I fix it?" can be served another conversation's answer. Without a per-user scope, an
+> answer about one user can be served to another, even when each user has a system prompt of their own. Send
+> `x-sulci-session-id` per conversation and, when answers depend on who is asking, a per-user `x-sulci-tenant-id`
+> (local backends only). A chat app that can only set a base URL and a key should use Sulci Cloud's chat completions
+> route instead (Pro and above), which applies these rules on the server
+> ([Customer Guide, section 6.6](https://sulci.io/documentation/customer-guide.html#isolation-account-customer-conversation)).
+
 In a session, a miss after the first turn is a follow-up: it is answered and
 recorded, not stored, and reads `miss-followup` (the rule since 1.1.1, the label since 1.2.0; on `--backend sulci`
 the managed gateway decides and the label stays `miss`). Send
@@ -780,6 +790,17 @@ else:
     # call your LLM here
     pass
 ```
+
+> **Per-user answers?** Answers are shared by everyone whose calls reach the same cache. On Sulci Cloud
+> (`backend="sulci"`) that is your whole Sulci account: every API key on it, and every app, environment and user
+> behind those keys. Self-hosted it is everything pointing at the same store (the same `db_path`, or the same Qdrant,
+> Redis or Milvus server), divided by `tenant_id` if you pass one. So an answer about one person's account can be
+> served to someone else who asks something similar. To keep answers per person, build the cache with
+> `Cache(personalized=True)` and pass that person's `user_id` on every `get` and `set` (or `cached_call`); without
+> `personalized=True`, `user_id` is ignored. Or leave such calls uncached. A `session_id` doesn't keep answers apart:
+> it keeps one conversation's follow-ups with that conversation. See [Tenant and user isolation](#tenant-and-user-isolation),
+> [`examples/isolation_scenarios.py`](examples/isolation_scenarios.py) and the
+> [Customer Guide, section 6.6](https://sulci.io/documentation/customer-guide.html#isolation-account-customer-conversation).
 
 ### Context-aware (v0.2 style)
 

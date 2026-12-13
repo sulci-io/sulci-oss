@@ -297,7 +297,7 @@ jobs:
 
       - name: Backend tests (skip missing deps)
         if: needs.changes.outputs.code == 'true'
-        run: pytest tests/test_backends.py tests/test_faiss_similarity.py tests/test_metadata_reserved.py tests/test_entry_id_scope.py tests/test_reserved_scope_ids.py tests/test_backend_isolation.py tests/test_variant_accept.py tests/test_record_hit.py -v --tb=short
+        run: pytest tests/test_backends.py tests/test_faiss_similarity.py tests/test_metadata_reserved.py tests/test_entry_id_scope.py tests/test_reserved_scope_ids.py tests/test_backend_isolation.py tests/test_variant_accept.py tests/test_record_hit.py tests/test_isolation_scenarios_example.py -v --tb=short
 
       # oss-0070 (1.5.0): observe mode — serve nothing, record what the cache would have served (sulci.observe).
       - name: Observe mode

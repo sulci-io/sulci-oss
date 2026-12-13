@@ -8,6 +8,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation
+
+- **The Quickstart says who shares answers** (oss-0085). A reader following the Quickstart built a shared cache and
+  learned only ~350 lines later that `user_id` is ignored unless `personalized=True`, so an answer about one person's
+  account could be served to someone else. A "Per-user answers?" note now follows the first example: on Sulci Cloud the
+  cache is the whole Sulci account (every API key on it), self-hosted it is the store (divided by `tenant_id`), and per
+  person takes `Cache(personalized=True)` with `user_id` on every call; a `session_id` doesn't keep answers apart.
+  Raised by a reader on Bluesky.
+- **`examples/isolation_scenarios.py`** runs five scenarios (the defaults, per customer, several businesses in one
+  store, conversations, erasure) and asserts each promise; `tests/test_isolation_scenarios_example.py` runs it offline
+  in CI, and `scripts/run_examples.py` with the real model.
+- **`sulci-proxy` warning.** The proxy looks a request up by its last user message alone and the system prompt is not
+  in the key, so a chat app that sends no `x-sulci-session-id` can be served another conversation's follow-up answer,
+  and without a per-user scope another user's answer. The README now says to send both headers, or to use Sulci
+  Cloud's chat completions route from an app that can only set a base URL and a key. No behaviour changes here.
+- `docs/multi_tenancy_and_isolation.md`: the managed gateway isolates by the Sulci account behind the API key, not
+  "by API key only".
+
 ## [1.9.0] — 2026-12-10 — `SULCI_MACHINE_ID`: one deployment identity across container restarts
 
 A minor release: a new environment variable sets the machine id that the telemetry fingerprint is built from; no

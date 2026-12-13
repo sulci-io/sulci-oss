@@ -69,6 +69,7 @@ DEFAULT_FILES = [
     # Context-aware examples (no LLM, ~30-90s with MiniLM warmup)
     "examples/context_aware.py",
     "examples/context_aware_example.py",
+    "examples/isolation_scenarios.py",       # oss-0085: who is served whose answers (no LLM)
 
     # LLM-using examples (mock fallback if no keys, real if keys are set)
     "examples/async_example.py",
