@@ -19,7 +19,7 @@
         "owner": "sulci",
         "pattern": { "regexp": "^\\b$" },
         "background": {
-          "activeBegins": true,
+          "activeOnStart": true,
           "beginsPattern": "Started server process",
           "endsPattern": "Uvicorn running on"
         }
@@ -41,7 +41,7 @@
         "owner": "sulci",
         "pattern": { "regexp": "^\\b$" },
         "background": {
-          "activeBegins": true,
+          "activeOnStart": true,
           "beginsPattern": "Started server process",
           "endsPattern": "Uvicorn running on"
         }
