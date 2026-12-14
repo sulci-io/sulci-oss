@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sulci": {
+      "command": "sulci-mcp",
+      "args": ["--backend", "sqlite", "--db-path", ".sulci/mcp_db"]
+    }
+  }
+}

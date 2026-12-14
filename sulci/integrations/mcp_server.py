@@ -19,8 +19,9 @@ Or programmatically:
     build_server(backend="sqlite").run(transport="stdio")
 
 Install:
-    pip install "sulci[mcp]"
-    # which installs: sulci + mcp>=2.0.0
+    pip install "sulci[sqlite,mcp]"
+    # which installs: sulci + mcp>=2.0.0, and the local embedder the default
+    # sqlite backend needs ("sulci[mcp]" alone cannot start with it; oss-0089).
 
 ⚠️  API-VERSION NOTE — READ BEFORE CHANGING ANY IMPORT HERE.
     Written against **mcp 2.0.0**, introspected 2026-08-11, not recalled.
