@@ -8,6 +8,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed (examples, oss-0093; no library change, no release)
+
+- **`examples/editors/` rewritten from walks in each editor it names (2026-12-14, sulci 1.12.0, macOS).** VS Code,
+  Grok Build (formerly Cursor), Devin Desktop (formerly Windsurf) and PyCharm ran the app through the observe proxy
+  end to end, with the same status line; the MCP server answered, stored and served a reworded question in VS Code,
+  Claude Code (also inside JetBrains Air), Devin Desktop and Grok Build. A *Walked with* table lists the versions.
+- **The JetBrains recipe was wrong.** PyCharm waits for a *Before launch* configuration to finish, and the proxy never
+  finishes, so the app never started. Now: start the proxy's run configuration first, then the app's. Also: select
+  the `.venv` interpreter, name the `.env` file under *Paths to ".env" files*, and red uvicorn output is stderr.
+- **The MCP configs run `sulci-mcp` by a full path.** An editor started from the Dock doesn't have the venv on its
+  `PATH`, so the bare `sulci-mcp` failed ("No such file or directory"). The files ship a placeholder path, and the
+  guide gives one `sed` line to fill it in. Each editor's file: `.vscode/mcp.json` (VS Code), `.mcp.json` (Claude
+  Code, Devin Desktop), `.cursor/mcp.json` (Grok Build; it reads neither of the others).
+- **How each editor starts the server.** VS Code: from a Copilot Chat message in Agent mode (the *Start* link fails
+  before a chat exists). Claude Code: approve the project server. Grok Build: switch it on under *Customize › MCPs*;
+  its writes are allowed without a prompt by default. Plus: don't delete `.sulci/mcp_db` under a running server
+  (stores then fail with "attempt to write a readonly database"), the MCP cache is separate from the proxy's, and an
+  agent without the server may improvise shell commands.
+- **JetBrains AI Assistant removed** from the guide and the README: not walked, and JetBrains ends its support on
+  2027-01-08 in favour of Air. `.gitignore` now also lists `.claude/settings.local.json`.
+- `tests/test_editor_examples.py` 15 → 20: the placeholder and the fill-in line, each editor's MCP file, only walked
+  editors named, the JetBrains order, and the `.gitignore` lines. Each new test fails on oss-0091's files.
+
 ### Fixed (examples, oss-0091; no library change, no release)
 
 - **`examples/editors/vscode/tasks.json`: the proxy tasks' background matcher said `"activeBegins"`, a key VS Code

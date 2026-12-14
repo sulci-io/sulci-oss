@@ -1,26 +1,41 @@
 # Try Sulci from your editor
 
-Use this to try Sulci on an AI app or agent you're building, without leaving VS Code (or Cursor, Windsurf or
-another VS Code-based editor) or a JetBrains IDE.
+Use this to try Sulci on an AI app or agent you're building, without leaving your editor. The recipes below were
+walked end to end on 2026-12-14 in the editors they name (see [Walked with](#walked-with)): VS Code, Grok Build
+(formerly Cursor), Devin Desktop (formerly Windsurf), PyCharm, and Claude Code for the MCP server.
 
 The safe way to start is **observe mode**. The app runs exactly as it does today: every call goes to your model and
 gets your model's answer. Next to each call, Sulci records what it *would* have served from the cache. Afterwards you
 review those would-be answers and read a measured report. Your users never see a cached answer until you decide to
 serve them.
 
-> **What this is not for:** putting Sulci in front of your editor's own coding assistant (Copilot Chat, Cursor's agent,
-> Claude Code, JetBrains AI Assistant). Those tools stream their replies and mostly make tool calls, and Sulci passes
-> both through without caching them (see [What gets skipped](#what-gets-skipped)). You would see almost no hits.
+> **What this is not for:** putting Sulci in front of your editor's own coding assistant (Copilot Chat, the agents in
+> Grok Build and Devin Desktop, Claude Code). Those tools stream their replies and mostly make tool calls, and Sulci
+> passes both through without caching them (see [What gets skipped](#what-gets-skipped)). You would see almost no
+> hits.
 
 ## What you need
 
-- Python **3.10 or newer** for the proxy and the MCP server.
+- Python **3.10 or newer** for the proxy and the MCP server, in a virtual environment in your project (`.venv`).
 - `pip install "sulci[sqlite,proxy]"` (add `mcp` for the MCP server: `"sulci[sqlite,proxy,mcp]"`). The `sqlite` extra
   brings the local embedding model that the default backend uses. Without it the proxy cannot start.
-- The first start downloads that embedding model (MiniLM), so the first start is slower than the next ones.
-- **VS Code:** Microsoft's Python extension (`ms-python.python`). It brings the Python Debugger (`ms-python.debugpy`),
-  which the `debugpy` launch type needs, and it provides `${command:python.interpreterPath}`, which the tasks use.
-  Without it, VS Code can't start the `debugpy` launch configuration, and the tasks can't find Python.
+- The first start downloads that embedding model (MiniLM, about 90 MB on disk), so the first start is slower than the
+  next ones.
+- **VS Code and VS Code-based editors:** Microsoft's Python extension (`ms-python.python`). It brings the Python
+  Debugger (`ms-python.debugpy`), which the `debugpy` launch type needs, and it provides
+  `${command:python.interpreterPath}`, which the tasks use. Without it, the editor can't start the `debugpy` launch
+  configuration, and the tasks can't find Python.
+
+Add these to your `.gitignore`:
+
+```
+.env
+.sulci/
+.claude/settings.local.json
+```
+
+`.sulci/` holds the observe file, which keeps a sample of questions and answers in clear text.
+`.claude/settings.local.json` is where Claude Code records your own approval of a project's MCP server.
 
 ## VS Code: the run recipe (no Sulci extension needed)
 
@@ -34,14 +49,13 @@ serve them.
    only if VS Code wasn't already running; an open window keeps the environment it started with.
 3. Select the Python interpreter that has Sulci installed (**Python: Select Interpreter**). The task starts the proxy
    with that interpreter (`python -m sulci.proxy`), so nothing has to be on your `PATH`.
-4. Add `.sulci/` to your `.gitignore`. The observe file keeps a sample of questions and answers, in clear text.
-5. Open the file that starts your app and run **Run app through Sulci (observe)** from the Run and Debug view.
+4. Open the file that starts your app and run **Run app through Sulci (observe)** from the Run and Debug view.
    The proxy starts first, on `127.0.0.1:8787`. Then your app starts with `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL`
    pointing at it. Your app's code doesn't change, and your API key still goes to your provider. VS Code waits for
    the proxy's `Uvicorn running on …` line before it starts the app. The first start loads (and may download) the
    embedding model, so VS Code can show *Waiting for preLaunchTask* for a while: let it finish.
-6. Use the app as you normally would: click through it, run its tests, or replay an eval set.
-7. Run the tasks (**Tasks: Run Task**):
+5. Use the app as you normally would: click through it, run its tests, or replay an eval set.
+6. Run the tasks (**Tasks: Run Task**):
    - **Sulci: observe status**: the counts so far. A call your provider rejected (a wrong or missing key gives a
      401) is still counted as a call: the proxy looks a question up before it forwards it. Check that your app's
      calls succeed before you read the counts.
@@ -53,33 +67,55 @@ serve them.
      If you have a Sulci Cloud account, import it under **Savings preview** in the dashboard to see the same run with
      your own prices. The dashboard takes it only from a signed-in session, never with an API key.
    - **Sulci: forget observed questions and answers**: deletes the stored text when you're done. The numbers stay.
-8. To serve hits for real, run **Sulci: proxy (serve)** instead, or put Sulci in your code (see the
+7. To serve hits for real, run **Sulci: proxy (serve)** instead, or put Sulci in your code (see the
    [main README](../../README.md)).
 
 The proxy keeps running after your app stops. Stop it with **Tasks: Terminate Task**.
 
+To start an observe run over, stop the proxy and delete `.sulci/observe.db*` and `.sulci/db`. Don't delete
+`.sulci/mcp_db` while an editor's MCP server is running (see [the MCP server](#the-mcp-server-for-your-editors-agent)).
+
 **Node apps:** the second configuration in `launch.json` does the same for a Node program. The proxy still runs on
 Python. The Node debugger doesn't read `.env` by itself: once you have a `.env`, add
-`"envFile": "${workspaceFolder}/.env"` to that configuration.
+`"envFile": "${workspaceFolder}/.env"` to that configuration. (The Node configuration was not part of the
+2026-12-14 walks.)
 
-### Other VS Code-based editors
+## Grok Build (formerly Cursor) and Devin Desktop (formerly Windsurf)
 
-Cursor, Windsurf and other VS Code-based editors read the same `.vscode/tasks.json` and `.vscode/launch.json`. The
-interpreter variable `${command:python.interpreterPath}` needs a Python extension that provides it. If yours doesn't,
-replace it with the path to the Python that has Sulci installed.
+Both read the same `.vscode/tasks.json`, `.vscode/launch.json` and `.vscode/extensions.json`, and both install
+Microsoft's Python extensions from the Open VSX registry. Follow the VS Code recipe above, with these differences:
 
-## JetBrains IDEs
+- **Open the editor, not the agent view.** Both apps start on their agent view. In Grok Build, click **IDE ↗**. In
+  Devin Desktop, choose **IDE** from the **Agents** menu at the top left. Then **File › Open Folder**.
+- **Devin Desktop opens a new folder in Restricted Mode.** Trust the folder (the banner's **Manage**): tasks and
+  debugging stay off until you do. It also offers the recommended extensions: accept them.
+- **Grok Build doesn't offer the recommended extensions by itself.** Open Extensions and search `@recommended`: the
+  **Workspace Recommendations** list shows Python and Python Debugger. Install the two published by `ms-python`.
+- **Start the run from the run menu** at the top right of the editor: **Python Debugger: Debug using launch.json →
+  Run app through Sulci (observe)**. (Run and Debug works too. Grok Build's side bar hides its icon; **Cmd-Shift-D**
+  opens it.)
 
-There's no plugin. Do the same thing with a run configuration:
+## JetBrains IDEs (PyCharm)
 
-1. **Run | Edit Configurations | + | Python** (or **Shell Script**) named *Sulci proxy (observe)*: module `sulci.proxy`,
-   parameters
+There's no plugin. Do the same thing with two run configurations. Start the proxy first, then your app.
+
+1. **Select the interpreter.** PyCharm may not pick up your `.venv` by itself: **Settings | Project | Python
+   Interpreter**, then choose `.venv/bin/python`.
+2. **Run | Edit Configurations | + | Python**, named *Sulci proxy (observe)*: switch **script** to **module**,
+   module `sulci.proxy`, parameters
    `--observe --host 127.0.0.1 --port 8787 --db-path .sulci/db --observe-path .sulci/observe.db`, working directory
-   the project root.
-2. In your app's run configuration, add the environment variables `OPENAI_BASE_URL=http://127.0.0.1:8787/v1` and
-   `ANTHROPIC_BASE_URL=http://127.0.0.1:8787`, and under **Before launch** add **Run Another Configuration → Sulci
-   proxy (observe)**.
-3. Run the `python -m sulci.observe …` commands from the tasks above in the terminal.
+   the project root. It needs no API key.
+3. In your app's run configuration, add the environment variables `OPENAI_BASE_URL=http://127.0.0.1:8787/v1` and
+   `ANTHROPIC_BASE_URL=http://127.0.0.1:8787`. Put your provider key in a `.env` file and name that file (not the
+   `.venv` folder) under **Paths to ".env" files**.
+4. **Run *Sulci proxy (observe)* first** and wait for `Uvicorn running on http://127.0.0.1:8787`. PyCharm shows
+   uvicorn's log in red because it goes to stderr; red here isn't an error. Then run your app's configuration.
+5. Run the `python -m sulci.observe …` commands from the tasks above in the terminal, for example
+   `.venv/bin/python -m sulci.observe status .sulci/observe.db`.
+
+**Don't** add the proxy under your app's **Before launch → Run Another Configuration.** PyCharm waits for a
+before-launch configuration to finish, and the proxy never finishes, so your app never starts. A Compound
+configuration would start both at once, before the proxy is ready (not walked).
 
 ## The MCP server, for your editor's agent
 
@@ -87,16 +123,60 @@ There's no plugin. Do the same thing with a run configuration:
 cache from chat, or for an agent that answers the same expensive question across runs. The agent decides when to call
 them, so the MCP server saves only what the agent chooses to look up.
 
-- **VS Code:** copy [`vscode/mcp.json`](vscode/mcp.json) to `.vscode/mcp.json`.
-- **Portable format** (read by VS Code and by other tools that look for a project's `.mcp.json`, such as Claude
-  Code): save [`mcp-portable.json`](mcp-portable.json) as `.mcp.json` at the project root.
-- **JetBrains AI Assistant:** **Settings | Tools | AI Assistant | Model Context Protocol (MCP)**, add a server and paste
-  the `sulci` entry from `mcp-portable.json`.
+### The config files
 
-Both files run `sulci-mcp` from your `PATH`. If it isn't on your `PATH`, give the full path to the `sulci-mcp` inside
-your virtual environment, or, if you use [uv](https://docs.astral.sh/uv/), use `"command": "uvx"` with
-`"args": ["--from", "sulci[sqlite,mcp]", "sulci-mcp", …]`. To give the agent only the two read tools, add
-`"--read-only"` to the arguments.
+Each editor reads its own file. Copy the one for your editor:
+
+| Editor | File in your project | Copy from |
+|---|---|---|
+| VS Code (Copilot Chat) | `.vscode/mcp.json` | [`vscode/mcp.json`](vscode/mcp.json) |
+| Claude Code (in a terminal, or inside JetBrains Air) | `.mcp.json` | [`mcp-portable.json`](mcp-portable.json) |
+| Devin Desktop | `.mcp.json` | [`mcp-portable.json`](mcp-portable.json) |
+| Grok Build | `.cursor/mcp.json` | [`mcp-portable.json`](mcp-portable.json) |
+
+**Fill in the path.** Editors launched from the Dock or Start menu don't have your virtual environment on their
+`PATH`, so a bare `"command": "sulci-mcp"` fails ("No such file or directory"). The files ship with the placeholder
+`/ABSOLUTE/PATH/TO/your-project`. From your project root, replace it with the real path (macOS and Linux):
+
+```
+sed -i.bak "s|/ABSOLUTE/PATH/TO/your-project|$PWD|g" .vscode/mcp.json .mcp.json .cursor/mcp.json && rm -f .vscode/mcp.json.bak .mcp.json.bak .cursor/mcp.json.bak
+```
+
+Name only the files you copied. If your virtual environment isn't `.venv`, fix the `command` by hand. On Windows the
+command is `.venv\Scripts\sulci-mcp.exe` (not walked). The filled-in files hold a path on your machine. Either keep
+them out of git, or commit the placeholder versions and have each developer run the line above.
+
+To give the agent only the two read tools, add `"--read-only"` to the arguments.
+
+### Starting it in each editor
+
+- **VS Code:** open Copilot Chat in **Agent** mode and ask it to use the tool, for example *"Use the sulci
+  cache_stats tool."* VS Code starts the server when the chat needs it. Click **Allow** on each tool's first call.
+  Don't use the **Start** link above the server in `mcp.json` before you've sent a chat message: it fails with
+  "Cannot start an MCP server before the session runtime has been created".
+- **Claude Code:** start a new session in the project. It asks once whether to use the project's MCP server
+  `sulci`. Choose **Use this MCP server** (the default choice is to continue without it). `/mcp` should then list
+  `sulci` under **Project MCPs**. Each tool's first call asks; choose **Yes**. Inside **JetBrains Air**, add the server
+  through `.mcp.json` as here. A server added only under Air's **Settings | AI | Air | MCP Servers** did not reach
+  Claude Code's sessions in our walk.
+- **Devin Desktop:** open the agent (**Cmd-L**, set to Local) and ask for the tool. Devin asks **Allow / Reject**
+  before each call.
+- **Grok Build:** open **Customize** and choose **MCPs**. The server appears under **Disabled**, tagged with your project's name.
+  Click it and switch it on; it moves to **Connected** with 3 tools. Grok Build groups the tools into **Reads**
+  (`cache_lookup`, `cache_stats`) and **Writes** (`cache_store`), and both default to **Allow all**: the agent
+  writes to the cache without asking. Set **Writes** to ask if you want a prompt.
+
+### When something looks wrong
+
+- **Read each Allow prompt.** If the server isn't loaded, an agent may improvise instead: shell commands that call
+  `sulci-mcp` or a made-up `sulci` command, or scripts that download things. Reject those and fix the config. In our
+  walks, Grok Build's agent ran such commands without asking before the server was switched on.
+- **The MCP cache is separate.** `sulci-mcp` keeps its own cache in `.sulci/mcp_db`, apart from the proxy's
+  `.sulci/db` and the observe file, so `cache_stats` doesn't show your app's calls. Its hit and miss counts are kept
+  per server process and start at zero each time the editor starts the server. The stored entries stay.
+- **Don't delete `.sulci/mcp_db` while a server is running.** The running server keeps the deleted database open, and
+  every store fails with `attempt to write a readonly database` until the editor restarts the server (quit the
+  editor, or end its agent session).
 
 GitHub's Copilot cloud agent isn't covered here. Each task runs in a fresh environment, so a local cache would start
 empty every time. For scheduled agent runs on GitHub, see [`../gh_aw_sulci_mcp.md`](../gh_aw_sulci_mcp.md), which keeps
@@ -138,3 +218,21 @@ And this doesn't work through the proxy at all:
 The proxy listens on `127.0.0.1` and these files keep it there. **A cache hit is answered without checking any API
 key**, so anyone who can reach the proxy can read what it has cached. Don't bind it to `0.0.0.0`, and don't forward
 its port from a dev container or a Codespace.
+
+## Walked with
+
+Each recipe was run end to end on 2026-12-14, on macOS (Apple silicon), with sulci 1.12.0 and Python 3.12. A walk
+means: the run recipe printed the app's answers and `Sulci: observe status` showed one would-miss and one would-hit
+for a question asked twice in different words; the MCP server answered `cache_stats`, stored an answer, and returned
+it for a reworded question.
+
+| Editor | Run recipe | MCP server | Versions |
+|---|---|---|---|
+| VS Code with Copilot Chat | ✅ | ✅ `.vscode/mcp.json` | |
+| Grok Build (formerly Cursor) | ✅ | ✅ `.cursor/mcp.json` | 3.34.14; `ms-python.python` 2025.6.2, `ms-python.debugpy` 2026.6.1 |
+| Devin Desktop (formerly Windsurf) | ✅ | ✅ `.mcp.json` | `ms-python.python` 2026.14.0, `ms-python.debugpy` 2026.6.0 |
+| PyCharm | ✅ | n/a | 2026.3.1 |
+| Claude Code in JetBrains Air (PyCharm) | n/a | ✅ `.mcp.json` | Claude Code 2.1.346 |
+
+Not walked: the Node launch configuration, Windows and Linux, other JetBrains IDEs, and other VS Code-based editors.
+If you try one of them, the files should work the same way, but we haven't checked.
