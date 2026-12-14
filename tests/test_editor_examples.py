@@ -13,6 +13,8 @@ the code they call:
 * the launch configurations point at the port the proxy task opens, and name tasks that exist;
 * the background task's begin/end patterns are lines uvicorn still prints, under the keys VS Code reads (oss-0091);
 * VS Code is offered the extensions the files need, and no API key is written into a launch configuration (oss-0091);
+* the MCP files run ``sulci-mcp`` from the project's venv by a full path the guide fills in, and the guide names only
+  the editors that were walked, each with the config file it reads (oss-0093, the 2026-12-14 walks);
 * the proxy stays on 127.0.0.1 (a hit is served without checking any key: app.py, design decision 4);
 * the install line names the ``sqlite`` extra, which the default backend needs.
 
@@ -42,6 +44,9 @@ EXTENSIONS = EDITORS / "vscode" / "extensions.json"
 GUIDE = EDITORS / "README.md"
 
 WS = "/ws"  # stands in for ${workspaceFolder}
+# oss-0093: editors started from the Dock don't have the venv on PATH, so a bare "sulci-mcp" fails ("No such file or
+# directory", the 2026-12-14 VS Code walk). The files ship this placeholder; the guide's sed line fills it in.
+PLACEHOLDER = "/ABSOLUTE/PATH/TO/your-project"
 
 
 def _load(path: Path) -> dict:
@@ -49,7 +54,7 @@ def _load(path: Path) -> dict:
 
 
 def _subst(args, ws: str = WS) -> list:
-    return [a.replace("${workspaceFolder}", ws) for a in args]
+    return [a.replace("${workspaceFolder}", ws).replace(PLACEHOLDER, ws) for a in args]
 
 
 def _tasks() -> list:
@@ -96,7 +101,7 @@ def test_mcp_entries_run_the_console_script_that_exists():
     scripts = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert re.search(r'^sulci-mcp\s*=\s*"sulci\.integrations\.mcp_server:main"', scripts, re.M)
     for name, entry in _mcp_entries():
-        assert entry["command"] == "sulci-mcp", name
+        assert entry["command"] == f"{PLACEHOLDER}/.venv/bin/sulci-mcp", name
     assert _load(MCP_VSCODE)["servers"]["sulci"]["type"] == "stdio"
 
 
@@ -264,3 +269,56 @@ def test_install_lines_name_the_sqlite_extra():
         bare = [ln for ln in text.splitlines()
                 if re.search(r'^\s*pip install "sulci\[(proxy|mcp)\]"', ln)]
         assert not bare, (f, bare)
+
+
+# ── oss-0093: the MCP path, and the editors the guide names (the 2026-12-14 walks) ─────────────────────────────────
+
+def _guide() -> str:
+    return GUIDE.read_text(encoding="utf-8")
+
+
+def test_the_guide_fills_in_every_placeholder_it_ships():
+    guide = _guide()
+    line = next(ln for ln in guide.splitlines() if ln.startswith("sed -i.bak"))
+    assert f's|{PLACEHOLDER}|$PWD|g' in line
+    shipped = [f for f in EDITORS.rglob("*.json") if PLACEHOLDER in f.read_text(encoding="utf-8")]
+    assert {f.name for f in shipped} == {"mcp.json", "mcp-portable.json"}
+    # each place the guide tells you to copy them, the sed line edits
+    for dest in (".vscode/mcp.json", ".mcp.json", ".cursor/mcp.json"):
+        assert f" {dest}" in line, dest
+        assert f"`{dest}`" in guide, dest
+
+
+def test_each_walked_editor_has_its_mcp_file():
+    flat = " ".join(_guide().split())
+    for row in ("| VS Code (Copilot Chat) | `.vscode/mcp.json` |",
+                "| Devin Desktop | `.mcp.json` |",
+                "| Grok Build | `.cursor/mcp.json` |"):
+        assert row in flat, row
+    assert "Claude Code (in a terminal, or inside JetBrains Air) | `.mcp.json` |" in flat
+
+
+def test_the_guide_names_only_walked_editors():
+    guide = " ".join(_guide().split())
+    # dropped by the owner 2026-12-14: not walked, and out of support from 2027-01-08
+    assert "AI Assistant" not in guide
+    # renamed editors appear only with their current name
+    for old, new in (("Cursor", "Grok Build"), ("Windsurf", "Devin Desktop")):
+        for m in re.finditer(old, guide):
+            before = guide[max(0, m.start() - 40):m.start()]
+            assert f"{new} (formerly " in before, (old, before)
+    assert "## Walked with" in guide
+
+
+def test_the_jetbrains_recipe_starts_the_proxy_first():
+    flat = " ".join(_guide().split())
+    assert "**Run *Sulci proxy (observe)* first**" in flat
+    # PyCharm waits for a before-launch configuration to finish; the proxy never does (the 2026-12-14 walk)
+    assert "**Don't** add the proxy under your app's **Before launch → Run Another Configuration.**" in flat
+    assert flat.count("Run Another Configuration") == 1
+
+
+def test_the_guide_keeps_personal_files_out_of_git():
+    guide = _guide()
+    block = guide.split("Add these to your `.gitignore`:", 1)[1].split("```")[1]
+    assert {ln.strip() for ln in block.splitlines() if ln.strip()} == {".env", ".sulci/", ".claude/settings.local.json"}

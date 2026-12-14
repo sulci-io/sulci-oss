@@ -394,8 +394,9 @@ tell a sync lookup which model a call is for, so answers are shared across model
 
 ## Try it from your editor
 
-[`examples/editors/`](examples/editors/) has ready-made VS Code tasks and launch configurations, MCP configs for VS
-Code, `.mcp.json` and JetBrains AI Assistant, and the same recipe as a JetBrains run configuration. They run your app
+[`examples/editors/`](examples/editors/) has ready-made VS Code tasks and launch configurations (they also work in
+Grok Build and Devin Desktop), MCP configs for VS Code, Claude Code, Devin Desktop and Grok Build, and the same recipe
+as PyCharm run configurations, each walked end to end in that editor. They run your app
 through `sulci-proxy --observe` on `127.0.0.1`: every call still goes to your model, and Sulci records what it would
 have served for you to review. They're for trying Sulci on an app you are building. Putting Sulci in front of your
 editor's own coding assistant saves almost nothing, because those tools stream and make tool calls.
