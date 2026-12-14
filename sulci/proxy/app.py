@@ -84,6 +84,14 @@ DESIGN DECISIONS, so they are not re-litigated
    answers the header with 400). ``x-sulci-reason`` says why a response skipped the cache. With
    ``x-sulci-session-id`` the first-question rule gives way to the library's session rules (oss-0086 D3).
 
+9. **Only a finished answer is stored (1.12.0, oss-0090).** A reply whose OpenAI ``finish_reason`` is not ``stop``,
+   or whose Anthropic ``stop_reason`` is not ``end_turn`` / ``stop_sequence`` (``max_tokens``, ``refusal``,
+   ``pause_turn``, anything unknown), or that reports none, is answered and not stored: ``x-sulci-cache:
+   miss-uncacheable``, ``x-sulci-reason: finish_length`` (``finish_content_filter``, ``finish_missing``, …), as the
+   hosted route's ``_not_storable``. Until 1.12.0 such a reply was stored and every later hit served it labelled
+   ``stop`` / ``end_turn``: an answer cut off at 200 tokens went to a request that allowed 4,000, as if complete. The
+   token limit is still not part of the scope (``sulci.chat_rules._NOT_SETTINGS``).
+
 ⚠️  CORRECTNESS WARNING — the one that matters in CI.
     A cached answer is keyed on the prompt. The repository is not in the
     prompt. A cached "the auth module looks fine" from three commits ago is a
@@ -494,9 +502,15 @@ def build_app(
             if isinstance(payload, dict) and is_cacheable_response(payload):
                 text = text_of(payload)
                 # oss-0086: never store a refusal, an answer naming other identifiers than the question, or one that
-                # carries personal details (the hosted route's store rules).
+                # carries personal details (the hosted route's store rules). oss-0090 (1.12.0): nor one the model did
+                # not finish normally — cut off by max_tokens, a content filter, an unknown ending, or none reported —
+                # checked first, as the hosted route does. A hit is served as finished (stop / end_turn), so only a
+                # finished answer may become one.
                 why_not = None
                 if text:
+                    why_not = chat_rules.finish_blocks(
+                        chat_rules.finish_of(payload, "anthropic" if path.endswith("/messages") else "openai"))
+                if text and not why_not:
                     if chat_rules.is_refusal(text):
                         why_not = "refusal"
                     elif not chat_rules.answer_allowed(prompt, text):

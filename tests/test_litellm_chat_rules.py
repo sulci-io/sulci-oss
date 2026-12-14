@@ -25,7 +25,7 @@ BOB = "You are the billing assistant for Bob Tanaka, account 2291, on the Busine
 
 
 def answer(text):
-    return {"choices": [{"message": {"role": "assistant", "content": text}}]}
+    return {"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}   # oss-0090
 
 
 @pytest.fixture

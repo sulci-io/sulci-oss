@@ -20,41 +20,48 @@ from sulci._usage import UsageText
 
 # ── fakes ────────────────────────────────────────────────────────────────────
 class FakeAnthropic:
+    # oss-0090: stop_reason as the SDK's Message carries it ("end_turn" unless a test says otherwise).
     def __init__(self, content=None, usage=NS(input_tokens=100, output_tokens=40,
-                                              cache_creation_input_tokens=5, cache_read_input_tokens=20)):
+                                              cache_creation_input_tokens=5, cache_read_input_tokens=20),
+                 stop_reason="end_turn"):
         self.calls = []
+        self._stop_reason = stop_reason
         self._content = content if content is not None else [NS(type="text", text="Rotate it in Settings.")]
         self._usage = usage
         self.messages = NS(create=self._create)
 
     def _create(self, **kw):
         self.calls.append(kw)
-        return NS(content=self._content, usage=self._usage)
+        return NS(content=self._content, usage=self._usage, stop_reason=self._stop_reason)
 
 
 class FakeOpenAI:
-    def __init__(self, message=None, usage=NS(prompt_tokens=80, completion_tokens=25)):
+    def __init__(self, message=None, usage=NS(prompt_tokens=80, completion_tokens=25), finish_reason="stop"):
         self.calls = []
+        self._finish_reason = finish_reason
         self._message = message if message is not None else NS(content="Rotate it in Settings.", tool_calls=None)
         self._usage = usage
         self.chat = NS(completions=NS(create=self._create))
 
     def _create(self, **kw):
         self.calls.append(kw)
-        return NS(choices=[NS(message=self._message)], usage=self._usage)
+        return NS(choices=[NS(message=self._message, finish_reason=self._finish_reason)], usage=self._usage)
 
 
 class FakeGemini:
     def __init__(self, text="Rotate it in Settings.",
-                 usage=NS(prompt_token_count=60, candidates_token_count=20, thoughts_token_count=15)):
+                 usage=NS(prompt_token_count=60, candidates_token_count=20, thoughts_token_count=15),
+                 finish_reason="STOP"):
         self.calls = []
+        self._finish_reason = finish_reason
         self._text = text
         self._usage = usage
         self.models = NS(generate_content=self._gen)
 
     def _gen(self, **kw):
         self.calls.append(kw)
-        return NS(text=self._text, usage_metadata=self._usage, function_calls=None)
+        return NS(text=self._text, usage_metadata=self._usage, function_calls=None,
+                  candidates=[NS(finish_reason=self._finish_reason)])
 
 
 class AsyncAnthropic:

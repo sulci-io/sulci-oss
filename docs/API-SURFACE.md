@@ -1,5 +1,14 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-13 against `sulci` **1.12.0** — `check_api_surface.py --show`, its output diffed against the
+same command at `ddfcd06` (1.11.0 with oss-0089; each tree read by AST from its own source): only the version banner
+differs, 93 lines. 1.12.0 (oss-0090) stores only answers the model finished normally, in `sulci-proxy`, `Cache.set` /
+`cached_call` (when the response says how it ended), the `sulci.llm` helpers and the LiteLLM, LangChain and LlamaIndex
+adapters. It adds `sulci.with_usage(text, usage, *, finish=None)` (a module-level function, outside what the checker
+reads), the `"stored"` key in `cached_call`'s miss result, and `finish_of` / `finish_blocks` / `normal_finish` in
+`sulci.chat_rules`, none of which this surface enumerates. A behaviour change in a public surface, hence a minor
+release. The 1.11.0 measurement follows.
+
 **Measured:** 2026-12-13 against `sulci` **1.11.0** — `check_api_surface.py --show`, its output diffed against the
 same command at `338c9f3` (1.10.0; each tree importing its own source): only the version banner differs. 1.11.0
 (oss-0088) changes what the LiteLLM adapter and the LangChain adapter (chat models) cache and adds the LiteLLM metadata

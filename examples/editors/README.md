@@ -110,6 +110,9 @@ The proxy forwards these calls without looking them up. Observe mode records eac
 These are forwarded, and the answer is never stored:
 
 - **Replies that are tool calls.** A stale one would send an agent to the wrong place.
+- **Answers the model didn't finish** (sulci 1.12.0): cut off by `max_tokens`, stopped by a content filter, or ending
+  any other way than OpenAI `stop` / Anthropic `end_turn`. The proxy says `finish_length` (or the reason) in
+  `x-sulci-reason`. If your app sets a small `max_tokens`, raise it, or nothing is cached.
 
 And this doesn't work through the proxy at all:
 

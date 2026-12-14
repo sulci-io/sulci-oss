@@ -17,6 +17,10 @@ the chat completions API page lists them, and the Salesforce blueprint B8 ships 
   scope_fingerprint()
                     everything an answer depends on besides the question and the conversation: the system prompt and
                     the answer-shaping settings (F2 of 2026-10-30)
+  finish_of() / finish_blocks()
+                    oss-0090 (1.12.0): only an answer the model finished normally is stored; one cut off by a token
+                    limit, a content filter or anything unknown is answered and not stored (the hosted route's
+                    ``_not_storable``, with its Anthropic table)
 
 The patterns are the gateway's, unchanged; ``tests/test_chat_rules_parity.py`` runs the gateway's own corpus through
 this module, so the two cannot drift. What differs is what this module adds for the library's callers:
@@ -354,3 +358,100 @@ def scope_fingerprint(body: dict) -> str:
     canon = json.dumps({"system": system, "settings": settings}, sort_keys=True, separators=(",", ":"),
                        ensure_ascii=False, default=str)
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
+# ── oss-0090 (1.12.0): how the answer ended ──────────────────────────────────────────────────────────────────────────
+#: The hosted route's vocabulary is OpenAI's ``finish_reason``, and it stores only ``"stop"`` (sulci-platform
+#: ``gateway/app/routes/chat.py`` ``_not_storable``). Anthropic's ``stop_reason`` is translated by its own table
+#: (``gateway/app/services/chat_providers.py`` ``_STOP_REASONS``), where anything not named — ``pause_turn``, a reason
+#: added later, or none at all — is ``"length"``: an answer that did not end normally is never stored.
+#: ``tests/test_chat_rules_parity.py`` holds these two tables to the gateway's (``tests/fixtures/finish_reason_parity.json``).
+STORED_FINISH = "stop"
+ANTHROPIC_STOP_REASONS = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
+                          "model_context_window_exceeded": "length", "tool_use": "tool_calls",
+                          "refusal": "content_filter"}
+ANTHROPIC_UNKNOWN_STOP = "length"
+#: OpenAI's own values, kept as they are (the gateway does not translate them).
+_OPENAI_FINISH = frozenset({"stop", "length", "content_filter", "tool_calls", "function_call"})
+#: Gemini's ``FinishReason`` names (not served by the gateway; translated the same way: only STOP ended normally).
+_GEMINI_FINISH = {"STOP": "stop", "MAX_TOKENS": "length", "SAFETY": "content_filter", "RECITATION": "content_filter",
+                  "BLOCKLIST": "content_filter", "PROHIBITED_CONTENT": "content_filter", "SPII": "content_filter",
+                  "IMAGE_SAFETY": "content_filter", "MALFORMED_FUNCTION_CALL": "tool_calls"}
+#: The response could be read and said nothing about how it ended (``finish_missing``).
+FINISH_MISSING = "missing"
+
+
+def normal_finish(reason: Any) -> Optional[str]:
+    """oss-0090: one provider's ending in the hosted route's words. ``None`` when no reason was given (the caller did
+    not say); ``FINISH_MISSING`` for an empty one; OpenAI's values unchanged; Anthropic's and Gemini's translated; any
+    other value ``"length"``, as the gateway's ``_UNKNOWN_STOP``. Accepts an enum (Gemini's SDK) by its ``name``."""
+    if reason is None:
+        return None
+    name = getattr(reason, "name", reason)
+    if not isinstance(name, str):
+        name = str(name)
+    r = name.strip()
+    if not r:
+        return FINISH_MISSING
+    if r == FINISH_MISSING or r in _OPENAI_FINISH:
+        return r
+    if r in ANTHROPIC_STOP_REASONS:
+        return ANTHROPIC_STOP_REASONS[r]
+    if r in _GEMINI_FINISH:
+        return _GEMINI_FINISH[r]
+    return ANTHROPIC_UNKNOWN_STOP
+
+
+def _field(obj: Any, *names: str) -> Any:
+    for n in names:
+        v = obj.get(n) if isinstance(obj, dict) else getattr(obj, n, None)
+        if v is not None:
+            return v
+    return None
+
+
+def _first(seq: Any) -> Any:
+    try:
+        return seq[0] if seq else None
+    except (TypeError, IndexError, KeyError):
+        return None
+
+
+def finish_of(response: Any, api: Optional[str] = None) -> Optional[str]:
+    """oss-0090: how RESPONSE ended, by ``normal_finish``. RESPONSE is a provider response, as a dict (the wire JSON)
+    or an SDK object: OpenAI (``choices[0].finish_reason``), Anthropic (``stop_reason``) or Gemini
+    (``candidates[0].finish_reason``); or a framework's metadata dict carrying ``finish_reason`` / ``stop_reason`` /
+    ``done_reason`` (Ollama's ``stop`` / ``length``).
+
+    With API (``"openai"`` / ``"anthropic"``, as sulci-proxy knows it) the answer is that API's, and a response that
+    says nothing is ``FINISH_MISSING``, as the gateway treats it (Anthropic: ``"length"``, its unknown). Without API
+    every shape is tried, and ``None`` means none was found (an adapter's wrapped LLM may report nothing at all)."""
+    if response is None:
+        return None if api is None else FINISH_MISSING
+    if api == "anthropic":
+        r = _field(response, "stop_reason")
+        return ANTHROPIC_STOP_REASONS.get(r, ANTHROPIC_UNKNOWN_STOP) if isinstance(r, str) or r is None else \
+            normal_finish(r)
+    if api == "openai":
+        r = _field(_first(_field(response, "choices")) or {}, "finish_reason")
+        return FINISH_MISSING if r is None else normal_finish(r)
+    for get in (lambda o: _field(_first(_field(o, "choices")) or {}, "finish_reason"),
+                lambda o: _field(o, "stop_reason", "finish_reason", "finishReason", "done_reason"),
+                lambda o: _field(_first(_field(o, "candidates")) or {}, "finish_reason", "finishReason")):
+        try:
+            r = get(response)
+        except Exception:
+            r = None
+        if r is not None:
+            return normal_finish(r)
+    return None if api is None else FINISH_MISSING
+
+
+def finish_blocks(finish: Optional[str]) -> Optional[str]:
+    """oss-0090: why an answer that ended as FINISH (``normal_finish`` / ``finish_of``) may not be stored, or ``None``.
+    ``None`` — the ending is unknown to the caller — is not a reason: the caller decides what absence means (sulci-proxy
+    and the ``sulci.llm`` helpers pass ``FINISH_MISSING``; the LangChain and LlamaIndex adapters store, since many
+    wrapped LLMs report nothing). Reasons read ``finish_<ending>``, as the hosted route's."""
+    if finish is None or finish == STORED_FINISH:
+        return None
+    return f"finish_{finish}"

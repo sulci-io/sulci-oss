@@ -341,7 +341,12 @@ means unrelated entries can satisfy a lookup.
 
 **Not cached, by design:** streaming requests (`"stream": true`) pass through
 untouched; tool-call responses are never stored, because their arguments are
-state-dependent and a stale one sends an agent to the wrong file. Cached
+state-dependent and a stale one sends an agent to the wrong file. Since 1.12.0 an
+answer the model did not finish (cut off by `max_tokens`, stopped by a content
+filter, any ending but `stop` / `end_turn` / `stop_sequence`, or none reported) is
+answered and not stored (`x-sulci-reason: finish_length`, …), so a hit is always a
+finished answer. Set `max_tokens` high enough for your answers, or they are never
+cached. Cached
 replies report `usage.total_tokens == 0` — no tokens were consumed upstream,
 and fabricating the original counts would corrupt billing reconciliation.
 

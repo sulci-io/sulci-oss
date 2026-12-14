@@ -44,3 +44,23 @@ def test_a_rule_change_would_be_caught():
     """Control: the comparison is not vacuous. A router that lets everything through disagrees with the gateway."""
     assert len(_diff(lambda s: None, "router")) > 100
     assert len(_diff(lambda s: False, "followup")) > 100
+
+
+# oss-0090 (1.12.0): how an answer ended. tests/fixtures/finish_reason_parity.json is read from the gateway's source
+# (chat_providers.py _STOP_REASONS / _UNKNOWN_STOP, routes/chat.py _not_storable) at the sulci-platform commit it
+# names; only "stop" is stored there, and here.
+FINISH = json.loads((Path(__file__).parent / "fixtures" / "finish_reason_parity.json").read_text(encoding="utf-8"))
+
+
+def test_the_anthropic_stop_reasons_are_the_gateways():
+    assert r.ANTHROPIC_STOP_REASONS == FINISH["anthropic_stop_reasons"]
+    assert r.ANTHROPIC_UNKNOWN_STOP == FINISH["anthropic_unknown"]
+    assert r.STORED_FINISH == FINISH["stored_only"]
+
+
+def test_finish_of_translates_every_gateway_reason_as_the_gateway_does():
+    for reason, finish in FINISH["anthropic_stop_reasons"].items():
+        assert r.finish_of({"stop_reason": reason}, "anthropic") == finish
+        assert (r.finish_blocks(finish) is None) == (finish == FINISH["stored_only"])
+    for unknown in ("pause_turn", "a_reason_added_later", None):
+        assert r.finish_of({"stop_reason": unknown}, "anthropic") == FINISH["anthropic_unknown"]

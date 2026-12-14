@@ -49,9 +49,15 @@ What the helpers refuse, and why (owner decisions, 2026-11-03):
   function synchronously (the latter in a worker thread). Pass the sync client.
 
 A response with no text (a refusal with an empty body, a tool-only reply)
-raises :class:`NoTextError` — a ``ValueError`` — so nothing is cached. A reply
-cut short by ``max_tokens`` or a content filter is text, and is cached as it is
-(as ``sulci-proxy`` does): raise ``max_tokens`` if your answers run long.
+raises :class:`NoTextError` — a ``ValueError`` — so nothing is cached.
+
+1.12.0 (oss-0090): a reply the model did not finish normally — cut short by
+``max_tokens``, stopped by a content filter, any other ending than OpenAI
+``stop``, Anthropic ``end_turn`` / ``stop_sequence`` or Gemini ``STOP``, or no
+ending reported — is returned and NOT cached (``cached_call(...)["stored"]`` is
+``False``), as Sulci Cloud's chat route does. Until 1.12.0 it was cached as it
+was, and served later as if complete. Raise ``max_tokens`` if your answers run
+long, or they will never be cached.
 
 Counts are optional all the way down: a response without a usage object, or
 one that cannot be read, still returns its text (``with_usage`` warns) and is
@@ -66,6 +72,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, Callable, Optional
 
+from sulci import chat_rules
 from sulci._usage import with_usage
 
 __all__ = ["anthropic", "openai", "gemini", "NoTextError"]
@@ -111,7 +118,8 @@ class _Helper:
     """A ``cached_call``-ready function. Built by :func:`anthropic`, :func:`openai`, :func:`gemini`."""
 
     def __init__(self, provider: str, model: str, params: dict, call: Callable[[str, dict], Any],
-                 text_of: Callable[[Any], str], usage_of: Callable[[Any], Any]):
+                 text_of: Callable[[Any], str], usage_of: Callable[[Any], Any],
+                 finish_of: Callable[[Any], Any]):
         if not isinstance(model, str) or not model:
             raise TypeError(f"sulci.llm.{provider}: model must be a non-empty str")
         _refuse(provider, params)
@@ -121,6 +129,7 @@ class _Helper:
         self._call = call
         self._text_of = text_of
         self._usage_of = usage_of
+        self._finish_of = finish_of
 
     def __call__(self, query: str, **params: Any) -> str:
         merged = {**self._params, **params}
@@ -129,7 +138,11 @@ class _Helper:
         text = self._text_of(resp)
         if not isinstance(text, str) or not text.strip():
             raise NoTextError(f"sulci.llm.{self.provider}: the response carried no text to cache")
-        return with_usage(text, self._usage_of(resp))
+        # oss-0090: how the call ended rides on the answer; cached_call stores only a normal ending. A response that
+        # reports none is FINISH_MISSING: the three SDKs always report one, so its absence is not a normal ending.
+        finish = self._finish_of(resp)
+        return with_usage(text, self._usage_of(resp),
+                          finish=chat_rules.FINISH_MISSING if finish is None else finish)
 
     def __repr__(self) -> str:
         return f"sulci.llm.{self.provider}(model={self.model!r})"
@@ -167,7 +180,8 @@ def anthropic(client: Any, model: str, *, max_tokens: int = 1024, system: Option
                 parts.append(_attr(block, "text"))
         return "".join(parts)
 
-    return _Helper("anthropic", model, base, call, text_of, lambda r: _attr(r, "usage"))
+    return _Helper("anthropic", model, base, call, text_of, lambda r: _attr(r, "usage"),
+                   lambda r: _attr(r, "stop_reason"))
 
 
 # ── OpenAI ───────────────────────────────────────────────────────────────────
@@ -201,7 +215,11 @@ def openai(client: Any, model: str, *, system: Optional[str] = None, **params: A
         content = _attr(message, "content")
         return content if isinstance(content, str) else ""
 
-    return _Helper("openai", model, dict(params), call, text_of, lambda r: _attr(r, "usage"))
+    def finish_of(resp: Any) -> Any:
+        choices = _attr(resp, "choices") or []
+        return _attr(choices[0], "finish_reason") if choices else None
+
+    return _Helper("openai", model, dict(params), call, text_of, lambda r: _attr(r, "usage"), finish_of)
 
 
 # ── Gemini ───────────────────────────────────────────────────────────────────
@@ -255,4 +273,8 @@ def gemini(client: Any, model: str, *, system: Optional[str] = None, config: Any
             return ""
         return text if isinstance(text, str) else ""
 
-    return _Helper("gemini", model, base, call, text_of, lambda r: _attr(r, "usage_metadata"))
+    def finish_of(resp: Any) -> Any:
+        candidates = _attr(resp, "candidates") or []
+        return _attr(candidates[0], "finish_reason") if candidates else None
+
+    return _Helper("gemini", model, base, call, text_of, lambda r: _attr(r, "usage_metadata"), finish_of)
