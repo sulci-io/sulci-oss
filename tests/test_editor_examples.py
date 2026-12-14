@@ -11,7 +11,8 @@ the code they call:
 * every ``sulci.proxy`` and ``sulci-mcp`` invocation is accepted by the real argument parser;
 * every ``sulci.observe`` task runs, against a real observe file written by ``Cache(observe=True)``;
 * the launch configurations point at the port the proxy task opens, and name tasks that exist;
-* the background task's begin/end patterns are lines uvicorn still prints;
+* the background task's begin/end patterns are lines uvicorn still prints, under the keys VS Code reads (oss-0091);
+* VS Code is offered the extensions the files need, and no API key is written into a launch configuration (oss-0091);
 * the proxy stays on 127.0.0.1 (a hit is served without checking any key: app.py, design decision 4);
 * the install line names the ``sqlite`` extra, which the default backend needs.
 
@@ -37,6 +38,7 @@ TASKS = EDITORS / "vscode" / "tasks.json"
 LAUNCH = EDITORS / "vscode" / "launch.json"
 MCP_VSCODE = EDITORS / "vscode" / "mcp.json"
 MCP_PORTABLE = EDITORS / "mcp-portable.json"
+EXTENSIONS = EDITORS / "vscode" / "extensions.json"
 GUIDE = EDITORS / "README.md"
 
 WS = "/ws"  # stands in for ${workspaceFolder}
@@ -73,7 +75,7 @@ def _mcp_entries() -> list:
 
 def test_every_file_is_strict_json():
     files = sorted(EDITORS.rglob("*.json"))
-    assert {f.name for f in files} == {"tasks.json", "launch.json", "mcp.json", "mcp-portable.json"}
+    assert {f.name for f in files} == {"tasks.json", "launch.json", "mcp.json", "mcp-portable.json", "extensions.json"}
     for f in files:
         _load(f)  # raises on comments or trailing commas
 
@@ -143,7 +145,51 @@ def test_background_patterns_are_lines_uvicorn_prints():
         bg = next(t for t in _tasks() if t["label"] == label)["problemMatcher"]["background"]
         assert bg["beginsPattern"] in source, label
         assert bg["endsPattern"] in source, label
-        assert bg["activeBegins"] is True
+
+
+# oss-0091: the keys VS Code's task parser reads (src/vs/workbench/contrib/tasks/common/problemMatcher.ts). It
+# ignores any other key without a word. oss-0089 shipped "activeBegins", which VS Code never read: the task became
+# active only when "Started server process" appeared, after the embedder had loaded, and the debugger gave up after
+# 5 s with "has not exited and doesn't have a 'problemMatcher' defined" (the owner's walk, 2026-12-13).
+_BACKGROUND_KEYS = {"activeOnStart", "beginsPattern", "endsPattern"}
+_MATCHER_KEYS = {"owner", "source", "severity", "fileLocation", "pattern", "background", "watching", "applyTo",
+                 "base", "label"}
+
+
+def test_background_matchers_use_the_keys_vscode_reads():
+    for label, _ in _module_tasks("sulci.proxy"):
+        t = next(t for t in _tasks() if t["label"] == label)
+        assert t["isBackground"] is True, label
+        matcher = t["problemMatcher"]
+        assert set(matcher) <= _MATCHER_KEYS, (label, set(matcher) - _MATCHER_KEYS)
+        bg = matcher["background"]
+        assert set(bg) == _BACKGROUND_KEYS, (label, set(bg) ^ _BACKGROUND_KEYS)
+        # Active from the first moment, so the debugger tracks the task at once and waits for the end pattern
+        # however long the embedder takes to load.
+        assert bg["activeOnStart"] is True, label
+
+
+# ── what the editor needs, and where the keys go ────────────────────────────────────────────────────────────────
+
+def test_vscode_is_offered_the_extensions_the_files_need():
+    wanted = set(_load(EXTENSIONS)["recommendations"])
+    # ${command:python.interpreterPath} comes from the Python extension; the "debugpy" launch type from the
+    # Python Debugger, which the Python extension installs.
+    assert any("${command:python.interpreterPath}" == t["command"] for t in _tasks())
+    assert "ms-python.python" in wanted
+    if any(c["type"] == "debugpy" for c in _load(LAUNCH)["configurations"]):
+        assert "ms-python.debugpy" in wanted
+    guide = GUIDE.read_text(encoding="utf-8")
+    assert "`ms-python.python`" in guide and "extensions.json" in guide
+
+
+def test_keys_stay_out_of_the_launch_configurations():
+    for c in _load(LAUNCH)["configurations"]:
+        assert set(c["env"]) == {"OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"}, c["name"]
+        assert not re.search(r"sk-|API_KEY", json.dumps(c)), c["name"]
+    guide = " ".join(GUIDE.read_text(encoding="utf-8").split())
+    assert "Put your provider key in a `.env` file at the project root" in guide
+    assert "add `.env` to your `.gitignore`" in guide
 
 
 # ── the real parsers accept every invocation ──────────────────────────────────────────────────────────────────────

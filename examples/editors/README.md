@@ -18,20 +18,33 @@ serve them.
 - `pip install "sulci[sqlite,proxy]"` (add `mcp` for the MCP server: `"sulci[sqlite,proxy,mcp]"`). The `sqlite` extra
   brings the local embedding model that the default backend uses. Without it the proxy cannot start.
 - The first start downloads that embedding model (MiniLM), so the first start is slower than the next ones.
+- **VS Code:** Microsoft's Python extension (`ms-python.python`). It brings the Python Debugger (`ms-python.debugpy`),
+  which the `debugpy` launch type needs, and it provides `${command:python.interpreterPath}`, which the tasks use.
+  Without it, VS Code can't start the `debugpy` launch configuration, and the tasks can't find Python.
 
-## VS Code: the run recipe (no extension needed)
+## VS Code: the run recipe (no Sulci extension needed)
 
-1. Copy [`vscode/tasks.json`](vscode/tasks.json) and [`vscode/launch.json`](vscode/launch.json) into your project's
-   `.vscode/` folder. If you already have those files, merge in the entries.
-2. Select the Python interpreter that has Sulci installed (**Python: Select Interpreter**). The task starts the proxy
+1. Copy [`vscode/tasks.json`](vscode/tasks.json), [`vscode/launch.json`](vscode/launch.json) and
+   [`vscode/extensions.json`](vscode/extensions.json) into your project's `.vscode/` folder. If you already have those
+   files, merge in the entries. `extensions.json` makes VS Code offer the Python extensions if they're missing.
+2. Put your provider key in a `.env` file at the project root, one line per key (`OPENAI_API_KEY=sk-…` or
+   `ANTHROPIC_API_KEY=sk-ant-…`), and add `.env` to your `.gitignore`. The Python launch configuration reads
+   `${workspaceFolder}/.env` (the Python Debugger's default). Don't put a `*_BASE_URL` there: the launch configuration
+   sets those, and they must point at the proxy. A key set in your shell (`OPENAI_API_KEY=… code .`) reaches VS Code
+   only if VS Code wasn't already running; an open window keeps the environment it started with.
+3. Select the Python interpreter that has Sulci installed (**Python: Select Interpreter**). The task starts the proxy
    with that interpreter (`python -m sulci.proxy`), so nothing has to be on your `PATH`.
-3. Add `.sulci/` to your `.gitignore`. The observe file keeps a sample of questions and answers, in clear text.
-4. Open the file that starts your app and run **Run app through Sulci (observe)** from the Run and Debug view.
+4. Add `.sulci/` to your `.gitignore`. The observe file keeps a sample of questions and answers, in clear text.
+5. Open the file that starts your app and run **Run app through Sulci (observe)** from the Run and Debug view.
    The proxy starts first, on `127.0.0.1:8787`. Then your app starts with `OPENAI_BASE_URL` and `ANTHROPIC_BASE_URL`
-   pointing at it. Your app's code doesn't change, and your API key still goes to your provider.
-5. Use the app as you normally would: click through it, run its tests, or replay an eval set.
-6. Run the tasks (**Tasks: Run Task**):
-   - **Sulci: observe status**: the counts so far.
+   pointing at it. Your app's code doesn't change, and your API key still goes to your provider. VS Code waits for
+   the proxy's `Uvicorn running on …` line before it starts the app. The first start loads (and may download) the
+   embedding model, so VS Code can show *Waiting for preLaunchTask* for a while: let it finish.
+6. Use the app as you normally would: click through it, run its tests, or replay an eval set.
+7. Run the tasks (**Tasks: Run Task**):
+   - **Sulci: observe status**: the counts so far. A call your provider rejected (a wrong or missing key gives a
+     401) is still counted as a call: the proxy looks a question up before it forwards it. Check that your app's
+     calls succeed before you read the counts.
    - **Sulci: rate would-be hits**: for each question you see the answer the cache would have served next to the
      answer your model gave, and you decide in the terminal whether the cached one is acceptable. The similarity
      score is hidden so it doesn't sway you.
@@ -40,13 +53,14 @@ serve them.
      If you have a Sulci Cloud account, import it under **Savings preview** in the dashboard to see the same run with
      your own prices. The dashboard takes it only from a signed-in session, never with an API key.
    - **Sulci: forget observed questions and answers**: deletes the stored text when you're done. The numbers stay.
-7. To serve hits for real, run **Sulci: proxy (serve)** instead, or put Sulci in your code (see the
+8. To serve hits for real, run **Sulci: proxy (serve)** instead, or put Sulci in your code (see the
    [main README](../../README.md)).
 
 The proxy keeps running after your app stops. Stop it with **Tasks: Terminate Task**.
 
 **Node apps:** the second configuration in `launch.json` does the same for a Node program. The proxy still runs on
-Python.
+Python. The Node debugger doesn't read `.env` by itself: once you have a `.env`, add
+`"envFile": "${workspaceFolder}/.env"` to that configuration.
 
 ### Other VS Code-based editors
 

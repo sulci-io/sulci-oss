@@ -8,6 +8,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (examples, oss-0091; no library change, no release)
+
+- **`examples/editors/vscode/tasks.json`: the proxy tasks' background matcher said `"activeBegins"`, a key VS Code
+  does not read.** VS Code's key is `activeOnStart`, and it ignores unknown keys silently. So the task became active
+  only when uvicorn printed `Started server process`, after the embedder had loaded. The debugger waits 5 s for a
+  background `preLaunchTask` to become active, then asked "has not exited and doesn't have a 'problemMatcher'
+  defined" (found in the owner's VS Code walk, 2026-12-13; *Debug Anyway* worked). Now `"activeOnStart": true`: the
+  debugger tracks the task at once and starts the app on `Uvicorn running on`. oss-0089's test had asserted the wrong
+  key; it now holds the matcher to the keys VS Code's parser reads.
+- **`examples/editors/README.md`:** the VS Code steps need Microsoft's Python extension (it provides
+  `${command:python.interpreterPath}` and installs the Python Debugger for the `debugpy` launch type); a new
+  `vscode/extensions.json` offers both. Provider keys go in `.env` (read by the Python Debugger by default; listed in
+  `.gitignore`), since `KEY=… code .` doesn't reach a VS Code window that is already open; the Node configuration
+  needs `envFile`. The guide also says the first start can sit at *Waiting for preLaunchTask* while the embedding
+  model loads, and that observe counts a call the provider rejected (a 401) as a call.
+- `tests/test_editor_examples.py` 12 → 15: the matcher's keys, the recommended extensions, and no key in a launch
+  configuration. Each new test fails on oss-0089's files.
+
 ## [1.12.0] — 2026-12-13 — only an answer the model finished is cached
 
 A minor release with a **behaviour change**: every path that stores an answer now stores it only if the model
