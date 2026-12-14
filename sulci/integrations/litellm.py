@@ -180,6 +180,39 @@ def _chat_messages(messages: Any) -> list:
     return out
 
 
+def _unwrap(value: Any) -> Any:
+    """What LiteLLM caches — ``{"timestamp": ..., "response": <JSON>}``, or the response itself — as the response
+    dict when it is one (``_answer``'s reading, for oss-0090's ``_finish``)."""
+    v = value
+    if isinstance(v, bytes):
+        v = v.decode("utf-8", "replace")
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except (json.JSONDecodeError, ValueError):
+            return v
+    if isinstance(v, dict) and "response" in v and "choices" not in v:
+        v = v["response"]
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except (json.JSONDecodeError, ValueError):
+                return v
+    if hasattr(v, "model_dump"):
+        v = v.model_dump()
+    return v
+
+
+def _finish(value: Any) -> Optional[str]:
+    """oss-0090: how the cached chat response ended (``chat_rules.finish_of``, OpenAI's shape: LiteLLM translates
+    every provider's ending to ``finish_reason``, and the response it hands ``set_cache`` carries it — measured on
+    litellm 1.96.2 with ``mock_response``); ``FINISH_MISSING`` for a response that says nothing. ``None`` for a value
+    that is not a response at all (a plain string), which has no ending to read and is stored as before."""
+    from sulci import chat_rules
+    v = _unwrap(value)
+    return chat_rules.finish_of(v, "openai") if isinstance(v, dict) else None
+
+
 def _answer(value: Any) -> tuple:
     """oss-0088: (text, is_tool_call) of what LiteLLM caches — ``{"timestamp": ..., "response": <JSON>}``, or the
     response itself. (None, False) when there is no chat answer to read (an embedding, a shape not known)."""
@@ -423,6 +456,11 @@ class SulciLiteLLMCache(BaseCache):
             from sulci import chat_rules
             text, tool_call = _answer(value)
             if tool_call or not isinstance(text, str) or not text.strip():
+                return
+            # oss-0090 (1.12.0): only an answer the model finished normally (finish_reason "stop"), as the proxy.
+            why = chat_rules.finish_blocks(_finish(value))
+            if why:
+                logger.debug("sulci set_cache: not stored (%s)", why)
                 return
             if chat_rules.is_refusal(text) or not chat_rules.answer_allowed(prompt, text) \
                     or chat_rules.personal_details(text):

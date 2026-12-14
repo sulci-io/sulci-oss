@@ -205,7 +205,8 @@ MSG = {"model": "gpt-4o", "messages": [{"role": "user", "content": "What is sema
 def _litellm_value(usage):
     """What LiteLLM's Cache._add_cache_logic hands set_cache: the response as model_dump_json()."""
     resp = {"id": "c1", "object": "chat.completion", "model": "gpt-4o",
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": "It caches by meaning."}}]}
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "It caches by meaning."},
+                         "finish_reason": "stop"}]}   # oss-0090: as LiteLLM's own response
     if usage is not None:
         resp["usage"] = usage
     return {"timestamp": 1.0, "response": json.dumps(resp)}

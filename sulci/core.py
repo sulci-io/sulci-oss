@@ -36,7 +36,8 @@ from sulci.sinks.protocol import query_hash as _query_hash
 from sulci.embeddings.protocol import Embedder
 from sulci.backends.protocol   import Backend
 from sulci._metadata import checked_metadata
-from sulci._usage import checked_usage, plain_text, usage_of
+from sulci._usage import checked_usage, finish_of as _finish_of, plain_text, usage_of
+from sulci import chat_rules as _chat_rules
 from sulci._scope_ids import refuse_reserved_scope
 from sulci.sessions.scope import scoped_session_id as _scoped_session_id
 from sulci.sessions.scope import user_scope as _user_scope
@@ -1344,6 +1345,10 @@ class Cache:
         and a ``get`` without one never does. ``TypeError`` on a backend without ``SUPPORTS_VARIANT`` (only Qdrant
         has it) and on the managed backend; ``TypeError``/``ValueError`` for anything but a non-empty string of at
         most 256 characters. Checked before anything is embedded, stored or sent.
+
+        oss-0090 (1.12.0): a ``response`` made by ``sulci.with_usage(text, usage, finish=...)`` whose ending is not a
+        normal one (cut off by ``max_tokens``, a content filter, an unknown ending) is not stored; with
+        ``session_id`` its turn is still recorded (on the managed backend nothing is sent).
         """
         self._set(query, response, tenant_id=tenant_id, user_id=user_id, session_id=session_id, metadata=metadata,
                   plan=plan, standalone=standalone, usage=usage, variant=variant)
@@ -1584,9 +1589,19 @@ class Cache:
         # oss-0044: the token counts — explicit, or carried by a with_usage() response — checked here too, and the
         # response stored as plain text.
         usage = checked_usage(usage) if usage is not None else usage_of(response)
+        # oss-0090 (1.12.0): an answer whose with_usage(..., finish=) says the model did not finish normally (cut off
+        # by max_tokens, a content filter, an unknown ending) is not stored, as Sulci Cloud's chat route does. Its
+        # conversation turn is still recorded: it was the answer the user got.
+        finish_block = _chat_rules.finish_blocks(_finish_of(response))
         response = plain_text(response)
         _t0 = _time.time()
-        if self._is_remote_transport:
+        if self._is_remote_transport and finish_block is not None:
+            # The cache routes cannot be told "record the turn, store nothing", so nothing is sent: on Sulci Cloud
+            # this turn is not added to the session's window either.
+            skip_reason = finish_block
+            raw_vec = None
+            _log.debug("sulci.Cache.set: not stored (%s)", finish_block)
+        elif self._is_remote_transport:
             # v0.6.0 (sulci-oss #62) — cloud transport short-circuit.
             # The gateway-side library handles embedding, Qdrant upsert, and
             # the cache.set billing event. session_id is forwarded so the
@@ -1629,6 +1644,10 @@ class Cache:
             if self._observer is not None:
                 observed_pending = self._observer.take_pending(self._observe_key(query, tenant_id, user_id, variant))
                 observed_hit = bool(observed_pending and observed_pending.get("would_hit"))
+            # oss-0090: after an observed would-be hit nothing is stored anyway; its set stays "paired" (the cache would
+            # have answered it), not a "not stored, finish_…" in the report's Not cacheable section.
+            if skip_reason is None and finish_block is not None and not observed_hit:
+                skip_reason = finish_block
             if skip_reason is not None:
                 stored = False
                 _log.debug("sulci.Cache.set: not stored (%s); pass standalone=True if the query stands on its own",
@@ -1660,7 +1679,7 @@ class Cache:
                     label=(NOT_STORED if skip_reason is not None else PAIRED if observed_hit else STORED),
                     reason=skip_reason, fresh=response, usage=usage)
         if self._is_remote_transport:
-            stored = None
+            stored = False if finish_block is not None else None
         session_error = None
         if session_id and self._sessions and raw_vec is not None:
             try:
@@ -1706,7 +1725,9 @@ class Cache:
 
         if session_error is not None:
             # oss-0049: say what happened to the entry — a follow-up's set stores none.
-            what = "the entry WAS stored" if stored is not False else "no entry was stored (a follow-up)"
+            what = ("the entry WAS stored" if stored is not False
+                    else f"no entry was stored ({skip_reason})" if (skip_reason or "").startswith("finish_")
+                    else "no entry was stored (a follow-up)")
             err = SulciSessionError(f"Cache.set: {what}, but {session_error}")
             err.stored = stored
             err.reason = skip_reason            # oss-0051
@@ -1784,7 +1805,14 @@ class Cache:
                 "latency_ms":    float,
                 "cache_hit":     bool,
                 "context_depth": int,   # 0 if context unused
+                "stored":        bool | None,   # 1.12.0, a miss only: see below
             }
+
+        oss-0090 (1.12.0): on a miss, ``"stored"`` says whether the answer became an entry. ``False`` for a follow-up
+        in a session, and for an answer the model did not finish normally — when ``llm_fn`` returns
+        ``sulci.with_usage(text, usage, finish=...)`` (the ``sulci.llm`` helpers do) and the ending is not a normal
+        one, the answer is returned and not stored. ``None`` when it cannot be told: the managed backend (the
+        gateway decides), or a ``Cache`` subclass whose own ``set`` runs. A hit has no ``"stored"`` key.
         """
         t0              = time.perf_counter()
         # v0.8.0 (#34) — forward the per-call threshold. cached_call() is the
@@ -1823,10 +1851,18 @@ class Cache:
         response = llm_fn(query, **llm_kwargs)
         # oss-0044: an llm_fn may return sulci.with_usage(text, usage); set() reads the counts from it (with_usage
         # has already checked them, so set() cannot raise for them), and the caller gets the plain text back.
+        # oss-0090: Cache's own set reports whether it stored (Cache._set, as sulci-proxy reads it); a subclass
+        # override or an instance-wrapped set (redaction, auditing) must run, and then the outcome cannot be read.
+        stored = None
         try:
-            self.set(query, response, tenant_id=tenant_id, user_id=user_id, session_id=session_id, plan=plan,
-                     standalone=standalone)
+            if type(self).set is Cache.set and "set" not in vars(self):
+                stored = self._set(query, response, tenant_id=tenant_id, user_id=user_id, session_id=session_id,
+                                   plan=plan, standalone=standalone)
+            else:
+                self.set(query, response, tenant_id=tenant_id, user_id=user_id, session_id=session_id, plan=plan,
+                         standalone=standalone)
         except SulciSessionError as exc:
+            stored = getattr(exc, "stored", None)
             _log.warning("sulci.Cache: cached_call returned the LLM response; %s", exc)
         response = plain_text(response)
         ms = (time.perf_counter() - t0) * 1000
@@ -1838,6 +1874,7 @@ class Cache:
             "latency_ms":    round(ms, 2),
             "cache_hit":     False,
             "context_depth": depth,
+            "stored":        stored,
         }
 
     # ── context management API ────────────────────────────────────

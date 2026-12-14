@@ -146,17 +146,20 @@ class UsageText(str):
     """
 
     usage: Optional[dict]
+    #: oss-0090 (1.12.0): how the call ended, in ``sulci.chat_rules.normal_finish``'s words, or ``None`` when not said.
+    finish: Optional[str]
 
-    def __new__(cls, text: str, usage: Optional[dict]):
+    def __new__(cls, text: str, usage: Optional[dict], finish: Optional[str] = None):
         obj = super().__new__(cls, text)
         obj.usage = usage
+        obj.finish = finish
         return obj
 
     def __reduce__(self):
-        return (UsageText, (str(self), self.usage))
+        return (UsageText, (str(self), self.usage, self.finish))
 
 
-def with_usage(text: str, usage: Any) -> str:
+def with_usage(text: str, usage: Any, *, finish: Any = None) -> str:
     """Return ``text`` carrying the token counts of the LLM call that produced it.
 
     Use it as the return value of a ``cached_call`` ``llm_fn``::
@@ -171,6 +174,14 @@ def with_usage(text: str, usage: Any) -> str:
     backend the counts are stored with the entry and every hit on it is credited with them (the dashboard's Tokens
     Saved); self-hosted backends store nothing for them.
 
+    oss-0090 (1.12.0): ``finish`` is how the call ended — the provider's own reason (OpenAI ``finish_reason``,
+    Anthropic ``stop_reason``, Gemini ``finish_reason``) or the response object itself. An answer that did not end
+    normally (cut off by ``max_tokens``, a content filter, an unknown ending) is returned by ``cached_call`` and NOT
+    stored (``"stored": False``), as Sulci Cloud's chat route does. ``None`` (the default) says nothing, and the answer
+    is stored as before 1.12.0::
+
+        return sulci.with_usage(msg.content[0].text, msg.usage, finish=msg.stop_reason)
+
     ``text`` must be a ``str`` (``TypeError`` otherwise). A ``usage`` that cannot be read does NOT raise — this runs
     after the LLM call has been paid for, and losing the answer over a statistic would be the wrong trade: it warns
     (``UserWarning``) and the text carries no counts. Pass ``usage=`` to ``Cache.set`` for the strict check.
@@ -182,7 +193,23 @@ def with_usage(text: str, usage: Any) -> str:
     except (TypeError, ValueError) as exc:
         warnings.warn(f"sulci.with_usage: token counts not recorded — {exc}", UserWarning, stacklevel=2)
         checked = None
-    return UsageText(str(text), checked)
+    return UsageText(str(text), checked, _finish_arg(finish))
+
+
+def _finish_arg(finish: Any) -> Optional[str]:
+    """oss-0090: ``with_usage``'s ``finish`` — a reason, or a whole provider response — in ``normal_finish``'s words."""
+    from sulci import chat_rules
+    if finish is None:
+        return None
+    if isinstance(finish, str) or hasattr(finish, "name"):
+        return chat_rules.normal_finish(finish)
+    found = chat_rules.finish_of(finish)
+    return chat_rules.FINISH_MISSING if found is None else found
+
+
+def finish_of(response: Any) -> Optional[str]:
+    """oss-0090: the ending a :class:`UsageText` carries (``None``: not said, or not a ``UsageText``)."""
+    return getattr(response, "finish", None) if isinstance(response, UsageText) else None
 
 
 def usage_of(response: Any) -> Optional[dict]:

@@ -40,7 +40,8 @@ def adapter(cache):
 
 
 MESSAGES = [{"role": "user", "content": "What is semantic caching?"}]
-VALUE = {"choices": [{"message": {"role": "assistant", "content": "It caches by meaning."}}]}
+# oss-0090: with the finish_reason LiteLLM's own response carries (an answer without one is not stored).
+VALUE = {"choices": [{"message": {"role": "assistant", "content": "It caches by meaning."}, "finish_reason": "stop"}]}
 
 
 # ── contract conformance ─────────────────────────────────────────────────

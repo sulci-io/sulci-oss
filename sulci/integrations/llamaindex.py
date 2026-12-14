@@ -101,6 +101,23 @@ _SULCI_KEYS = frozenset({
 })
 
 
+def _with_finish(text: str, result: Any) -> Any:
+    """oss-0090 (1.12.0): TEXT carrying how RESULT (a CompletionResponse or ChatResponse) ended, read from ``raw`` (the
+    provider's own response) or ``additional_kwargs``, so ``Cache.set`` stores it only if it ended normally and still
+    records the conversation turn. A wrapped LLM that reports no ending — many local ones — gives TEXT unchanged and
+    it is stored as before (design D2)."""
+    from sulci import chat_rules
+    from sulci._usage import with_usage
+    message = getattr(result, "message", None)
+    for src in (getattr(result, "raw", None), getattr(result, "additional_kwargs", None),
+                getattr(message, "additional_kwargs", None)):
+        if src:
+            found = chat_rules.finish_of(src)
+            if found is not None:
+                return with_usage(text, None, finish=found)
+    return text
+
+
 class SulciCacheLLM(LLM):
     """
     Context-aware semantic cache wrapper for any LlamaIndex LLM.
@@ -296,7 +313,7 @@ class SulciCacheLLM(LLM):
         result = self.llm.complete(prompt, formatted=formatted, **kwargs)
 
         try:
-            self._get_cache().set(prompt, result.text, session_id=session_id, **extra)
+            self._get_cache().set(prompt, _with_finish(result.text, result), session_id=session_id, **extra)
             logger.debug("sulci SET  prompt=%r", prompt[:60])
         except SulciSessionError as exc:
             # oss-0049: the error's own words say whether the response was stored (a follow-up is not).
@@ -356,7 +373,7 @@ class SulciCacheLLM(LLM):
                          or chat_rules.personal_details(text)):
                 text = ""
             if text:
-                self._get_cache().set(key, text, session_id=session_id, **extra, **tenant)
+                self._get_cache().set(key, _with_finish(text, result), session_id=session_id, **extra, **tenant)
                 logger.debug("sulci SET  key=%r", key[:60])
         except SulciSessionError as exc:
             # oss-0049: the error's own words say whether the response was stored (a follow-up is not).

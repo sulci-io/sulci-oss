@@ -355,6 +355,12 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: pytest tests/test_usage_integrations.py -v --tb=short
 
+      # oss-0090 (1.12.0): only an answer the model finished is stored, on every store path. Every leg, 3.9 included:
+      # the proxy, LiteLLM, LangChain and LlamaIndex tests import inside the test and skip without their extra.
+      - name: Finish reason
+        if: needs.changes.outputs.code == 'true'
+        run: pytest tests/test_finish_reason.py -v --tb=short
+
       # oss-0089: examples/editors/ (VS Code tasks/launch, MCP configs) against the CLIs they call. Every leg,
       # 3.9 included: the parser checks skip without fastapi / mcp / uvicorn, the rest run.
       - name: Editor examples

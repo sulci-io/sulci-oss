@@ -8,7 +8,64 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-13 — only an answer the model finished is cached
+
+A minor release with a **behaviour change**: every path that stores an answer now stores it only if the model
+finished normally, as Sulci Cloud's chat completions route does. An answer cut off by `max_tokens`, stopped by a content
+filter, or ending any other way is still returned to the caller, and is no longer cached. oss-0090.
+
+### Changed
+
+- **Answers the model did not finish are no longer cached.** Normal endings are OpenAI `finish_reason: "stop"`,
+  Anthropic `stop_reason: "end_turn"` / `"stop_sequence"` and Gemini `STOP`. Anything else is not stored, unknown
+  endings included (`length`, `max_tokens`, `content_filter`, `refusal`, `pause_turn`, `model_context_window_exceeded`,
+  Gemini `MAX_TOKENS` / `SAFETY` / …), as the hosted route's `_not_storable`. Until 1.12.0 such an answer was stored,
+  and `sulci-proxy` served each later hit on it labelled `stop` / `end_turn`: an answer cut off at 200 tokens was given,
+  as if complete, to a request that allowed 4,000 (found 2026-12-13 in a VS Code walk through `sulci-proxy --observe`:
+  the would-be hit's cached answer ended mid-word). `sulci.llm` had documented caching such answers since 1.3.0; that
+  paragraph is reversed. Where it applies:
+  - **`sulci-proxy`**: `x-sulci-cache: miss-uncacheable` with `x-sulci-reason: finish_length` (`finish_content_filter`,
+    `finish_tool_calls`, `finish_missing`, …), checked before the refusal and identifier rules, as the hosted route
+    does. A reply that reports no ending is not stored either (`finish_missing`).
+  - **`sulci.llm` helpers** (`anthropic`, `openai`, `gemini`): the answer carries the response's ending; a response that
+    reports none is not stored.
+  - **`Cache.set` / `cached_call`**: a response made by `sulci.with_usage(text, usage, finish=...)` that did not end
+    normally is not stored. With `session_id` its conversation turn is still recorded, like a follow-up's; on the
+    managed backend nothing is sent. A plain `str`, or `with_usage` without `finish=`, is stored as before.
+    Observe mode (`Cache(observe=True)`, `sulci-proxy --observe` through the helpers or `Cache`) reports such answers
+    under *Not cacheable, by reason* as `not_stored` / `finish_length`; an observed would-be hit stays `paired`.
+  - **`SulciLiteLLMCache`**: from the response's `finish_reason` (LiteLLM translates every provider's ending to it, and
+    hands `set_cache` a response carrying it: measured on litellm 1.96.2). A response without one is not stored; a
+    plain-string value, which is not a response, is stored as before.
+  - **`SulciCache` (LangChain)** and **`SulciCacheLLM` (LlamaIndex)**: from the message's `response_metadata` /
+    `generation_info`, or the response's `raw` / `additional_kwargs` (OpenAI, Anthropic, Gemini, and Ollama's
+    `done_reason`). A wrapped LLM that reports no ending is stored as before, since many local LLMs report none.
+- **Entries already stored are not touched.** A cache written by 1.11.0 or earlier may hold cut-off answers, and no
+  entry records how its answer ended, so they cannot be found. They expire with the cache's TTL (24 hours by default;
+  on Sulci Cloud the deployment's). If you ran with a small `max_tokens`, `Cache.clear()` (or a fresh `--db-path` for
+  `sulci-proxy`) removes them now.
+- The token limit is still not part of the scope (`sulci.chat_rules._NOT_SETTINGS`, unchanged): a finished short
+  answer can be served to a request that allowed a longer one.
+
 ### Added
+
+- **`sulci.with_usage(text, usage, *, finish=None)`**: `finish` is the provider's own ending, or the response object
+  itself. `UsageText.finish` carries it.
+- **`cached_call(...)["stored"]`** on a miss: `True` when the answer became an entry, `False` when it did not (a
+  follow-up in a session, or an answer the model did not finish), `None` when it cannot be told (the managed backend,
+  where the gateway decides, or a `Cache` subclass whose own `set` runs). A hit has no `"stored"` key.
+- **`sulci.chat_rules.normal_finish`, `finish_of`, `finish_blocks`**, the `ANTHROPIC_STOP_REASONS` table, and
+  `FINISH_MISSING`. `tests/test_chat_rules_parity.py` holds the table to the gateway's (`tests/fixtures/
+  finish_reason_parity.json`, read from sulci-platform `2b09407`'s source).
+- `tests/test_finish_reason.py` (64): the rule, every store path end to end (proxy, `Cache`, helpers, managed backend,
+  LiteLLM including a real `litellm.completion`, LangChain, LlamaIndex), and the walk's scenario through an observed
+  proxy and an observed `Cache`, each with a control that makes the same pair a hit when the answer is finished. On
+  1.11.0, 53 of the 64 fail; the 11 that pass are the controls. A `Finish reason` step in `tests.yml`, every leg.
+- Test doubles now carry the ending real responses carry: `tests/test_llm_helpers.py`'s fake Anthropic, OpenAI and
+  Gemini clients (`end_turn`, `stop`, `STOP`), and the hand-built LiteLLM responses in `test_integrations_litellm.py`,
+  `test_litellm_chat_rules.py` and `test_usage_integrations.py` (`"finish_reason": "stop"`, as LiteLLM's own).
+
+### Also in this release (oss-0089, merged before it)
 
 - **`examples/editors/`: try Sulci from VS Code, VS Code-based editors and JetBrains IDEs** (oss-0089). VS Code
   `tasks.json` / `launch.json` that start `sulci-proxy --observe` on `127.0.0.1:8787` before the app and point
@@ -21,8 +78,6 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   configurations point at the proxy task's port; the background task waits on lines uvicorn prints; the proxy stays
   on 127.0.0.1. The parser checks skip without fastapi / mcp / uvicorn (3.9). A new `Editor examples` step in
   `tests.yml`, every leg.
-
-### Fixed
 
 - **The module docstrings of `sulci.proxy` and `sulci.integrations.mcp_server` said `pip install "sulci[proxy]"` /
   `"sulci[mcp]"`.** Those extras don't bring the local embedder the default `sqlite` backend loads, so the proxy

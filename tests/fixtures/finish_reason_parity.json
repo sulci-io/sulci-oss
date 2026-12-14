@@ -1,0 +1,13 @@
+{
+  "anthropic_stop_reasons": {
+    "end_turn": "stop",
+    "max_tokens": "length",
+    "model_context_window_exceeded": "length",
+    "refusal": "content_filter",
+    "stop_sequence": "stop",
+    "tool_use": "tool_calls"
+  },
+  "anthropic_unknown": "length",
+  "source": "sulci-platform 2b0940790835e0c335ea0575b2087f8efd385bad: gateway/app/services/chat_providers.py _STOP_REASONS, _UNKNOWN_STOP; gateway/app/routes/chat.py _not_storable (finish != \"stop\" is not stored)",
+  "stored_only": "stop"
+}

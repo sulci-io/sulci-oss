@@ -83,6 +83,20 @@ def _lc_messages(prompt: str) -> Optional[list]:
     return out
 
 
+def _generation_finish(generation: Any) -> Optional[str]:
+    """oss-0090: how a LangChain generation ended, or None when it does not say. Chat models put the provider's
+    reason in ``message.response_metadata`` (``finish_reason`` for OpenAI and Gemini, ``stop_reason`` for Anthropic);
+    ``generation_info`` carries it for completion models and for some chat models."""
+    from sulci import chat_rules as _rules
+    message = getattr(generation, "message", None)
+    for meta in (getattr(message, "response_metadata", None), getattr(generation, "generation_info", None)):
+        if isinstance(meta, dict) and meta:
+            found = _rules.finish_of(meta)
+            if found is not None:
+                return found
+    return None
+
+
 class SulciCache(BaseCache):
     """
     Context-aware semantic cache for LangChain, backed by Sulci.
@@ -322,6 +336,15 @@ class SulciCache(BaseCache):
                 logger.debug("sulci update: not stored (%s)", reason)
                 return
             text = return_val[0].text
+            # oss-0090 (1.12.0): an answer the model did not finish normally (OpenAI finish_reason "length", Anthropic
+            # stop_reason "max_tokens", a content filter, an unknown ending) is not stored. Read from the message's
+            # response_metadata (chat models) or generation_info (both); a model that reports neither — many local
+            # ones — is stored as before (sulci.chat_rules.finish_blocks, design D2).
+            from sulci import chat_rules as _rules
+            why = _rules.finish_blocks(_generation_finish(return_val[0]))
+            if why:
+                logger.debug("sulci update: not stored (%s)", why)
+                return
             if key is not prompt:
                 # oss-0088: a tool call, a refusal, an answer naming other identifiers and an answer with personal
                 # details are not stored (the proxy's store rules).
