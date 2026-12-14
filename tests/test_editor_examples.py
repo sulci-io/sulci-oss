@@ -1,0 +1,220 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Sulci Labs Inc.
+"""
+tests/test_editor_examples.py — examples/editors/ stays runnable (oss-0089).
+
+The editor recipes are config files, so nothing else runs them. Without this suite, a renamed flag, a moved module
+or a reworded uvicorn log line would break them quietly. Each test reads the shipped files and checks them against
+the code they call:
+
+* every file is strict JSON (VS Code accepts comments; other tools do not);
+* every ``sulci.proxy`` and ``sulci-mcp`` invocation is accepted by the real argument parser;
+* every ``sulci.observe`` task runs, against a real observe file written by ``Cache(observe=True)``;
+* the launch configurations point at the port the proxy task opens, and name tasks that exist;
+* the background task's begin/end patterns are lines uvicorn still prints;
+* the proxy stays on 127.0.0.1 (a hit is served without checking any key: app.py, design decision 4);
+* the install line names the ``sqlite`` extra, which the default backend needs.
+
+The parser checks need fastapi / mcp (Python 3.10+) and skip without them. The rest runs on every Python.
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+import sulci
+from sulci import Cache
+from sulci import observe
+
+ROOT = Path(__file__).resolve().parent.parent
+EDITORS = ROOT / "examples" / "editors"
+TASKS = EDITORS / "vscode" / "tasks.json"
+LAUNCH = EDITORS / "vscode" / "launch.json"
+MCP_VSCODE = EDITORS / "vscode" / "mcp.json"
+MCP_PORTABLE = EDITORS / "mcp-portable.json"
+GUIDE = EDITORS / "README.md"
+
+WS = "/ws"  # stands in for ${workspaceFolder}
+
+
+def _load(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _subst(args, ws: str = WS) -> list:
+    return [a.replace("${workspaceFolder}", ws) for a in args]
+
+
+def _tasks() -> list:
+    return _load(TASKS)["tasks"]
+
+
+def _module_tasks(module: str) -> list:
+    """Tasks that run ``python -m <module>``, as (label, args after the module)."""
+    out = []
+    for t in _tasks():
+        args = t.get("args", [])
+        if args[:2] == ["-m", module]:
+            out.append((t["label"], args[2:]))
+    return out
+
+
+def _mcp_entries() -> list:
+    return [("vscode", _load(MCP_VSCODE)["servers"]["sulci"]),
+            ("portable", _load(MCP_PORTABLE)["mcpServers"]["sulci"])]
+
+
+# ── the files themselves ──────────────────────────────────────────────────────────────────────────────────────────
+
+def test_every_file_is_strict_json():
+    files = sorted(EDITORS.rglob("*.json"))
+    assert {f.name for f in files} == {"tasks.json", "launch.json", "mcp.json", "mcp-portable.json"}
+    for f in files:
+        _load(f)  # raises on comments or trailing commas
+
+
+def test_tasks_run_through_the_selected_interpreter():
+    for t in _tasks():
+        assert t["command"] == "${command:python.interpreterPath}", t["label"]
+        assert t["type"] == "process", t["label"]
+
+
+def test_the_modules_the_tasks_run_exist():
+    assert (ROOT / "sulci" / "proxy" / "__main__.py").is_file()
+    assert 'if __name__ == "__main__":' in (ROOT / "sulci" / "observe.py").read_text(encoding="utf-8")
+    assert importlib.util.find_spec("sulci.observe") is not None
+
+
+def test_mcp_entries_run_the_console_script_that_exists():
+    scripts = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'^sulci-mcp\s*=\s*"sulci\.integrations\.mcp_server:main"', scripts, re.M)
+    for name, entry in _mcp_entries():
+        assert entry["command"] == "sulci-mcp", name
+    assert _load(MCP_VSCODE)["servers"]["sulci"]["type"] == "stdio"
+
+
+# ── the proxy stays local, and the app finds it ───────────────────────────────────────────────────────────────────
+
+def _flag(args: list, name: str):
+    return args[args.index(name) + 1] if name in args else None
+
+
+def test_the_proxy_tasks_bind_loopback_only():
+    proxy = _module_tasks("sulci.proxy")
+    assert {label for label, _ in proxy} == {"Sulci: proxy (observe)", "Sulci: proxy (serve)"}
+    for label, args in proxy:
+        assert _flag(args, "--host") == "127.0.0.1", label
+    for f in EDITORS.rglob("*"):
+        if f.is_file():
+            assert "0.0.0.0" not in f.read_text(encoding="utf-8").replace("`0.0.0.0`", ""), f
+
+
+def test_only_the_observe_task_observes():
+    proxy = dict(_module_tasks("sulci.proxy"))
+    assert "--observe" in proxy["Sulci: proxy (observe)"]
+    assert "--observe" not in proxy["Sulci: proxy (serve)"]
+    assert "--observe-path" not in proxy["Sulci: proxy (serve)"]
+
+
+def test_launch_configurations_point_at_the_proxy_and_its_task():
+    labels = {t["label"] for t in _tasks()}
+    port = _flag(dict(_module_tasks("sulci.proxy"))["Sulci: proxy (observe)"], "--port")
+    configs = _load(LAUNCH)["configurations"]
+    assert configs
+    for c in configs:
+        assert c["preLaunchTask"] == "Sulci: proxy (observe)", c["name"]
+        assert c["preLaunchTask"] in labels
+        assert c["env"]["OPENAI_BASE_URL"] == f"http://127.0.0.1:{port}/v1", c["name"]
+        assert c["env"]["ANTHROPIC_BASE_URL"] == f"http://127.0.0.1:{port}", c["name"]
+
+
+def test_background_patterns_are_lines_uvicorn_prints():
+    pytest.importorskip("uvicorn")
+    import uvicorn.config
+    import uvicorn.server
+    source = Path(uvicorn.server.__file__).read_text(encoding="utf-8") + Path(
+        uvicorn.config.__file__).read_text(encoding="utf-8")
+    for label, _ in _module_tasks("sulci.proxy"):
+        bg = next(t for t in _tasks() if t["label"] == label)["problemMatcher"]["background"]
+        assert bg["beginsPattern"] in source, label
+        assert bg["endsPattern"] in source, label
+        assert bg["activeBegins"] is True
+
+
+# ── the real parsers accept every invocation ──────────────────────────────────────────────────────────────────────
+
+def _exact(parser):
+    """argparse accepts an unambiguous prefix (`--db` for `--db-path`), so a flag renamed to something its old name
+    abbreviates would still parse. The examples spell every flag in full; hold them to it."""
+    parser.allow_abbrev = False
+    return parser
+
+
+def test_proxy_parser_accepts_every_task():
+    pytest.importorskip("fastapi")
+    from sulci.proxy.__main__ import _parser
+    for label, args in _module_tasks("sulci.proxy"):
+        ns = _exact(_parser()).parse_args(_subst(args))
+        assert ns.host == "127.0.0.1", label
+        assert ns.db_path == f"{WS}/.sulci/db", label
+        if ns.observe:
+            assert ns.observe_path == f"{WS}/.sulci/observe.db", label
+
+
+def test_mcp_parser_accepts_every_entry():
+    pytest.importorskip("mcp")
+    from sulci.integrations.mcp_server import _build_arg_parser
+    for name, entry in _mcp_entries():
+        ns = _exact(_build_arg_parser()).parse_args(_subst(entry["args"]))
+        assert ns.backend == "sqlite", name
+        assert ns.transport == "stdio", name
+
+
+# ── the observe tasks run, on a real observe file ────────────────────────────────────────────────────────────────
+
+def _observed_file(tmp_path, fake_embedder) -> Path:
+    obs = tmp_path / ".sulci" / "observe.db"
+    cache = Cache(backend="sqlite", db_path=str(tmp_path / ".sulci" / "db"), embedding_model=fake_embedder,
+                  telemetry=False, threshold=0.85, observe=True, observe_path=str(obs))
+
+    def llm(q):
+        return sulci.with_usage("ANSWER: " + q, {"input_tokens": 100, "output_tokens": 40})
+
+    for q in ("how do I reset my password", "how do i reset my password please", "what is the refund policy"):
+        cache.cached_call(q, llm)
+    assert obs.is_file()
+    return obs
+
+
+def test_every_observe_task_runs(tmp_path, fake_embedder, monkeypatch, capsys):
+    _observed_file(tmp_path, fake_embedder)
+    monkeypatch.setattr("sys.stdin", io.StringIO("q\n"))  # `rate` is interactive: quit at the first pair
+    tasks = _module_tasks("sulci.observe")
+    assert {args[0] for _, args in tasks} == {"status", "rate", "report", "summary", "forget"}
+    # forget last: it deletes the text the others read.
+    for label, args in sorted(tasks, key=lambda t: t[1][0] == "forget"):
+        rc = observe.main(_subst(args, str(tmp_path)))
+        assert rc in (0, None), label
+    summary = tmp_path / ".sulci" / "observe-summary.json"
+    assert summary.is_file()
+    json.loads(summary.read_text(encoding="utf-8"))
+
+
+# ── the install line ─────────────────────────────────────────────────────────────────────────────────────────────
+
+def test_install_lines_name_the_sqlite_extra():
+    guide = GUIDE.read_text(encoding="utf-8")
+    assert 'pip install "sulci[sqlite,proxy]"' in guide
+    for f in ("sulci/proxy/app.py", "sulci/proxy/__init__.py", "sulci/integrations/mcp_server.py",
+              "examples/editors/README.md"):
+        text = (ROOT / f).read_text(encoding="utf-8")
+        # The bare extras cannot start with the default backend (no local embedder). An ImportError message
+        # that names the missing package for its own import is fine; the docstring install line is not.
+        bare = [ln for ln in text.splitlines()
+                if re.search(r'^\s*pip install "sulci\[(proxy|mcp)\]"', ln)]
+        assert not bare, (f, bare)

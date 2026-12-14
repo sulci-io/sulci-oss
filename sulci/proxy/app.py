@@ -16,8 +16,10 @@ Run:
     sulci-proxy --backend sqlite --db-path ./sulci_db --port 8787
 
 Install:
-    pip install "sulci[proxy]"
-    # which installs: sulci + fastapi + uvicorn (httpx is already mandatory)
+    pip install "sulci[sqlite,proxy]"
+    # which installs: sulci + fastapi + uvicorn (httpx is already mandatory), and the
+    # local embedder the default sqlite backend needs. "sulci[proxy]" alone cannot
+    # start with a local backend: sentence-transformers is missing (oss-0089).
 
 DESIGN DECISIONS, so they are not re-litigated
 ──────────────────────────────────────────────

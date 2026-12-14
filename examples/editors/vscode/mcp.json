@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "sulci": {
+      "type": "stdio",
+      "command": "sulci-mcp",
+      "args": ["--backend", "sqlite", "--db-path", "${workspaceFolder}/.sulci/mcp_db"]
+    }
+  }
+}

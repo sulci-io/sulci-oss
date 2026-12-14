@@ -8,6 +8,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`examples/editors/`: try Sulci from VS Code, VS Code-based editors and JetBrains IDEs** (oss-0089). VS Code
+  `tasks.json` / `launch.json` that start `sulci-proxy --observe` on `127.0.0.1:8787` before the app and point
+  `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` at it, plus tasks for `python -m sulci.observe` status, rate, report,
+  summary (for the dashboard's import) and forget; `sulci-mcp` configs for `.vscode/mcp.json` and the portable
+  `.mcp.json`; a guide covering JetBrains run configurations and what the proxy skips (streams, tools, follow-ups,
+  the Responses API). Docs and examples only: no library behaviour changes.
+- `tests/test_editor_examples.py` (12): every file is strict JSON; every proxy and MCP invocation is accepted by
+  the real parser, abbreviations refused; every observe task runs on a real observe file; the launch
+  configurations point at the proxy task's port; the background task waits on lines uvicorn prints; the proxy stays
+  on 127.0.0.1. The parser checks skip without fastapi / mcp / uvicorn (3.9). A new `Editor examples` step in
+  `tests.yml`, every leg.
+
+### Fixed
+
+- **The module docstrings of `sulci.proxy` and `sulci.integrations.mcp_server` said `pip install "sulci[proxy]"` /
+  `"sulci[mcp]"`.** Those extras don't bring the local embedder the default `sqlite` backend loads, so the proxy
+  and the MCP server built that way stop with `sentence-transformers not found` (both measured 2026-12-13). They now say
+  `"sulci[sqlite,proxy]"` / `"sulci[sqlite,mcp]"`, as the README always has.
+
 ## [1.11.0] — 2026-12-13 — the LiteLLM and LangChain adapters keep system prompts, conversations and users apart
 
 A minor release with a **behaviour change**: `SulciLiteLLMCache` and `SulciCache` (LangChain chat models) now apply the

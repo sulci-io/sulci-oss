@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run app through Sulci (observe)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${file}",
+      "console": "integratedTerminal",
+      "preLaunchTask": "Sulci: proxy (observe)",
+      "env": {
+        "OPENAI_BASE_URL": "http://127.0.0.1:8787/v1",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787"
+      }
+    },
+    {
+      "name": "Run Node app through Sulci (observe)",
+      "type": "node",
+      "request": "launch",
+      "program": "${file}",
+      "console": "integratedTerminal",
+      "preLaunchTask": "Sulci: proxy (observe)",
+      "env": {
+        "OPENAI_BASE_URL": "http://127.0.0.1:8787/v1",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8787"
+      }
+    }
+  ]
+}

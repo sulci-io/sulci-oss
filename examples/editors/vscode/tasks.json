@@ -1,0 +1,89 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Sulci: proxy (observe)",
+      "detail": "Every call goes to your model; Sulci records what it would have served. Stop with Tasks: Terminate Task.",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "-m", "sulci.proxy",
+        "--observe",
+        "--host", "127.0.0.1",
+        "--port", "8787",
+        "--db-path", "${workspaceFolder}/.sulci/db",
+        "--observe-path", "${workspaceFolder}/.sulci/observe.db"
+      ],
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "sulci",
+        "pattern": { "regexp": "^\\b$" },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "Started server process",
+          "endsPattern": "Uvicorn running on"
+        }
+      }
+    },
+    {
+      "label": "Sulci: proxy (serve)",
+      "detail": "Serves cache hits. Only after you have reviewed an observe run.",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "-m", "sulci.proxy",
+        "--host", "127.0.0.1",
+        "--port", "8787",
+        "--db-path", "${workspaceFolder}/.sulci/db"
+      ],
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "sulci",
+        "pattern": { "regexp": "^\\b$" },
+        "background": {
+          "activeBegins": true,
+          "beginsPattern": "Started server process",
+          "endsPattern": "Uvicorn running on"
+        }
+      }
+    },
+    {
+      "label": "Sulci: observe status",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["-m", "sulci.observe", "status", "${workspaceFolder}/.sulci/observe.db"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Sulci: rate would-be hits",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["-m", "sulci.observe", "rate", "${workspaceFolder}/.sulci/observe.db"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Sulci: observe report",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["-m", "sulci.observe", "report", "${workspaceFolder}/.sulci/observe.db"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Sulci: observe summary (for the dashboard)",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": [
+        "-m", "sulci.observe", "summary", "${workspaceFolder}/.sulci/observe.db",
+        "--out", "${workspaceFolder}/.sulci/observe-summary.json"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "Sulci: forget observed questions and answers",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["-m", "sulci.observe", "forget", "${workspaceFolder}/.sulci/observe.db"],
+      "problemMatcher": []
+    }
+  ]
+}

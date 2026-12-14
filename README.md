@@ -387,6 +387,15 @@ tell a sync lookup which model a call is for, so answers are shared across model
 `namespace_by_model=True` meant a sync call was never served.
 
 
+## Try it from your editor
+
+[`examples/editors/`](examples/editors/) has ready-made VS Code tasks and launch configurations, MCP configs for VS
+Code, `.mcp.json` and JetBrains AI Assistant, and the same recipe as a JetBrains run configuration. They run your app
+through `sulci-proxy --observe` on `127.0.0.1`: every call still goes to your model, and Sulci records what it would
+have served for you to review. They're for trying Sulci on an app you are building. Putting Sulci in front of your
+editor's own coding assistant saves almost nothing, because those tools stream and make tool calls.
+
+
 ## ⚠️ The MCP, proxy, LiteLLM and LlamaIndex extras need Python 3.10+
 
 Sulci itself supports Python 3.9. `mcp`, `litellm` and `fastapi` all declare
