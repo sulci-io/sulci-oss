@@ -41,6 +41,10 @@ def _parser() -> argparse.ArgumentParser:
     # 1.13.0 (oss-0092): GET /calls keeps the last N calls' labels in memory, no text; 0 turns it off.
     p.add_argument("--calls", type=int, default=int(os.environ.get("SULCI_PROXY_CALLS", "200")),
                    help="How many recent calls GET /calls keeps (labels only, no text; 0 = off). Default 200.")
+    # oss-0096: the polled routes (/calls, /stats, /healthz) are left out of the access log unless they fail.
+    p.add_argument("--log-polls", action="store_true",
+                   default=os.environ.get("SULCI_PROXY_LOG_POLLS", "") not in ("", "0", "false", "no"),
+                   help="Also log successful GET /calls, /stats and /healthz (left out by default: they are polled).")
     p.add_argument(
         "--share-across-models",
         action="store_true",
@@ -84,7 +88,14 @@ def main(argv: Optional[list] = None) -> None:
         if str(exc).startswith("sulci-proxy:"):
             raise SystemExit(str(exc)) from None
         raise
-    uvicorn.run(app, host=args.host, port=args.port)
+    # oss-0096: uvicorn's logging, with the successful polls of /calls, /stats and /healthz left out.
+    extra: dict = {}
+    if not args.log_polls:
+        from sulci.proxy.access_log import log_config
+        quiet = log_config()
+        if quiet is not None:
+            extra["log_config"] = quiet
+    uvicorn.run(app, host=args.host, port=args.port, **extra)
 
 
 if __name__ == "__main__":
