@@ -860,7 +860,7 @@ undocumented-drift state these two sections exist to prevent.
 |---|---|
 | `sulci.integrations.mcp_server.build_server` | `(cache=None, *, name, read_only, default_tenant_id, instructions, **cache_kwargs) -> MCPServer` |
 | `sulci.integrations.mcp_server.main` | `(argv=None) -> None` — console script `sulci-mcp` |
-| `sulci.proxy.build_app` | `(cache=None, *, openai_upstream, anthropic_upstream, share_across_models, timeout, client, calls=200, **cache_kwargs) -> FastAPI` |
+| `sulci.proxy.build_app` | `(cache=None, *, openai_upstream, anthropic_upstream, openai_base_url, share_across_models, timeout, client, calls=200, **cache_kwargs) -> FastAPI` — `openai_base_url` (`--openai-base-url`, `SULCI_OPENAI_BASE_URL`) is oss-0095, unreleased |
 | `sulci.proxy.__main__.main` | `(argv=None) -> None` — console script `sulci-proxy` |
 
 📌 oss-0053 (1.3.0): on `--backend sulci` the proxy passes each stored reply's upstream `usage` to `Cache.set`.
