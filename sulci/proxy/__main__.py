@@ -28,6 +28,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--ttl-seconds", type=int, default=None)
     p.add_argument("--openai-upstream", default=None)
     p.add_argument("--anthropic-upstream", default=None)
+    # oss-0095: an OpenAI SDK base_url, for any OpenAI-compatible provider (Gemini's included). Not with --openai-upstream.
+    p.add_argument("--openai-base-url", default=None,
+                   help="Forward misses to <URL>/chat/completions, as an OpenAI SDK's base_url does "
+                        "(e.g. Gemini's https://generativelanguage.googleapis.com/v1beta/openai/). Not with --openai-upstream.")
     # 1.5.0 (oss-0070): observe mode. Every call goes upstream and gets the upstream answer; what the cache would
     # have served is recorded locally (python -m sulci.observe). Refused with --backend sulci.
     p.add_argument("--observe", action="store_true",
@@ -67,13 +71,19 @@ def main(argv: Optional[list] = None) -> None:
     elif args.observe_path:
         raise SystemExit("sulci-proxy: --observe-path is used only with --observe")
 
-    app = build_app(
-        openai_upstream=args.openai_upstream,
-        anthropic_upstream=args.anthropic_upstream,
-        share_across_models=args.share_across_models,
-        calls=args.calls,
-        **kwargs,
-    )
+    try:
+        app = build_app(
+            openai_upstream=args.openai_upstream,
+            openai_base_url=args.openai_base_url,
+            anthropic_upstream=args.anthropic_upstream,
+            share_across_models=args.share_across_models,
+            calls=args.calls,
+            **kwargs,
+        )
+    except ValueError as exc:
+        if str(exc).startswith("sulci-proxy:"):
+            raise SystemExit(str(exc)) from None
+        raise
     uvicorn.run(app, host=args.host, port=args.port)
 
 

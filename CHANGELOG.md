@@ -8,6 +8,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (proxy, oss-0095; ships in the next release)
+- **`sulci-proxy --openai-base-url URL`** (env `SULCI_OPENAI_BASE_URL`, `build_app(openai_base_url=…)`): forward a miss
+  to `URL/chat/completions`, exactly as an OpenAI SDK's `base_url` does. Paste any OpenAI-compatible provider's
+  documented base URL unchanged. Gemini's `https://generativelanguage.googleapis.com/v1beta/openai/` could not be used
+  before: `--openai-upstream` always appends `/v1/chat/completions`. The cache's rules don't change with the provider.
+- `--openai-upstream` keeps its meaning (a host). Giving both, by flag or environment, is refused with a message saying
+  which is which, and the check runs before the embedding model loads. A base URL without `http://` or `https://` is
+  refused.
+- `tests/test_proxy_base_url.py` (15, against a stub upstream that records each URL); `tests.yml` runs it with the
+  other proxy tests.
+
 ## [1.13.0] — 2026-12-15 — the proxy lists what each call did
 
 A minor release. `sulci-proxy` gains a read-only feed of its recent calls, so an editor, a script or a person can see

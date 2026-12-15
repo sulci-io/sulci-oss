@@ -101,6 +101,12 @@ DESIGN DECISIONS, so they are not re-litigated
    It is read like ``/stats``, with no authentication (decision 4): it holds less than the cache it sits beside. For a
    stream, ``ms`` is the time to the response headers, not to the stream's end.
 
+11. **Any OpenAI-compatible provider (oss-0095): ``--openai-base-url``.** It takes exactly what an OpenAI SDK's
+   ``base_url`` takes, and a miss on ``/v1/chat/completions`` is forwarded to ``<base>/chat/completions``. So a
+   provider's documented base URL is pasted unchanged: Gemini's ``https://generativelanguage.googleapis.com/v1beta/openai/``
+   forwards to ``…/v1beta/openai/chat/completions``. ``--openai-upstream`` keeps its meaning (a host, to which
+   ``/v1/chat/completions`` is appended); giving both is refused. The caching rules do not change with the provider.
+
 ⚠️  CORRECTNESS WARNING — the one that matters in CI.
     A cached answer is keyed on the prompt. The repository is not in the
     prompt. A cached "the auth module looks fine" from three commits ago is a
@@ -337,6 +343,7 @@ def build_app(
     *,
     openai_upstream: Optional[str] = None,
     anthropic_upstream: Optional[str] = None,
+    openai_base_url: Optional[str] = None,
     share_across_models: bool = False,
     timeout: float = 600.0,
     client: Optional[Any] = None,
@@ -348,13 +355,32 @@ def build_app(
 
     Args:
         cache: An existing :class:`sulci.Cache`, or None to build one.
-        openai_upstream / anthropic_upstream: Where misses are forwarded.
+        openai_upstream / anthropic_upstream: The host misses are forwarded to; the route's own path is appended.
+        openai_base_url: Instead of ``openai_upstream``, an OpenAI SDK ``base_url``; misses go to
+            ``<openai_base_url>/chat/completions`` (oss-0095, design decision 11). Not with ``openai_upstream``.
         share_across_models: If True, drop the model from the cache scope.
         client: Inject an ``httpx.AsyncClient`` (used by the test suite).
         calls: How many recent calls ``GET /calls`` keeps (1.13.0, design decision 10); 0 turns the feed off.
         **cache_kwargs: Passed to :class:`sulci.Cache`.
     """
     capacity = _feed_capacity(calls)
+    # oss-0095 (design decision 11): an SDK-style base URL, or the host as before. Checked
+    # before the Cache is built, so a misconfigured proxy stops before it loads the embedding model. Both is ambiguous: refused.
+    openai_base_url = openai_base_url or os.environ.get("SULCI_OPENAI_BASE_URL") or None
+    openai_host = openai_upstream or os.environ.get("SULCI_OPENAI_UPSTREAM") or None
+    if openai_base_url and openai_host:
+        raise ValueError(
+            "sulci-proxy: give --openai-base-url (SULCI_OPENAI_BASE_URL) or --openai-upstream "
+            "(SULCI_OPENAI_UPSTREAM), not both: the base URL is an SDK's base_url (…/chat/completions is appended), "
+            "the upstream is a host (/v1/chat/completions is appended)."
+        )
+    if openai_base_url:
+        if not openai_base_url.startswith(("http://", "https://")):
+            raise ValueError(f"sulci-proxy: --openai-base-url must start with http:// or https://, not {openai_base_url!r}")
+        openai_target = openai_base_url.rstrip("/") + "/chat/completions"
+    else:
+        openai_target = (openai_host or OPENAI_UPSTREAM_DEFAULT).rstrip("/") + "/v1/chat/completions"
+    openai_upstream = openai_target  # kept for anything that reads the name
     if cache is not None and cache_kwargs:
         raise TypeError(
             "build_app() takes either an existing `cache` or `**cache_kwargs`, "
@@ -379,16 +405,12 @@ def build_app(
                        "responses are shared across models. Pass --share-across-models to silence this.")
         share_across_models = True
 
-    openai_upstream = (
-        openai_upstream
-        or os.environ.get("SULCI_OPENAI_UPSTREAM")
-        or OPENAI_UPSTREAM_DEFAULT
-    ).rstrip("/")
     anthropic_upstream = (
         anthropic_upstream
         or os.environ.get("SULCI_ANTHROPIC_UPSTREAM")
         or ANTHROPIC_UPSTREAM_DEFAULT
     ).rstrip("/")
+    anthropic_target = anthropic_upstream + "/v1/messages"
 
     app = FastAPI(title="sulci-proxy", version="1")
     app.state.cache = sulci_cache
@@ -421,7 +443,7 @@ def build_app(
         """Forward verbatim. Used for streaming and uncacheable shapes."""
         req = app.state.client.build_request(
             request.method,
-            f"{upstream}{path}",
+            upstream,
             content=raw,
             headers=_fwd_headers(request),
             params=dict(request.query_params),
@@ -574,7 +596,7 @@ def build_app(
         try:
             resp = await app.state.client.request(
                 "POST",
-                f"{upstream}{path}",
+                upstream,
                 content=raw,
                 headers=_fwd_headers(request),
                 params=dict(request.query_params),
@@ -681,7 +703,7 @@ def build_app(
         return await _handle(
             request,
             "/v1/chat/completions",
-            openai_upstream,
+            openai_target,
             _openai_envelope,
             _openai_text,
         )
@@ -691,7 +713,7 @@ def build_app(
         return await _handle(
             request,
             "/v1/messages",
-            anthropic_upstream,
+            anthropic_target,
             _anthropic_envelope,
             _anthropic_text,
         )
