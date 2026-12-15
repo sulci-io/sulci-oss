@@ -19,6 +19,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `tests/test_proxy_base_url.py` (15, against a stub upstream that records each URL); `tests.yml` runs it with the
   other proxy tests.
 
+### Changed (proxy, oss-0096; ships in the next release)
+- **`sulci-proxy` no longer logs successful polls.** A `GET` (or `HEAD`) of `/calls`, `/stats` or `/healthz` that is
+  answered below 400 writes no access-log line. An editor panel reads `/calls` and `/stats` every second, and those lines
+  buried the proxy's real traffic and errors. Every other request is logged as before, and so is a poll that fails (for
+  example `/calls` with the feed off, a 404). `--log-polls` (env `SULCI_PROXY_LOG_POLLS=1`) logs every line again.
+- `sulci/proxy/access_log.py` holds the filter; `build_app` is unchanged, so an app served some other way logs as its
+  server is configured. `tests/test_proxy_access_log.py` (22, one against a real uvicorn server); `tests.yml` runs it.
+
 ## [1.13.0] — 2026-12-15 — the proxy lists what each call did
 
 A minor release. `sulci-proxy` gains a read-only feed of its recent calls, so an editor, a script or a person can see

@@ -298,6 +298,8 @@ request headers are not forwarded upstream.
 model name. `?since=<seq>` returns only newer calls, so an editor or a script can poll it. It holds **no question, no
 answer and no tenant, user or session id** (only whether each header was sent), and it lives in memory, so a restart
 empties it. `--calls N` keeps N calls (up to 10,000); `--calls 0` turns it off. `/stats` adds the totals as `"calls"`.
+Because these routes are polled, a successful `GET /calls`, `/stats` or `/healthz` is left out of the proxy's access log
+(unreleased, oss-0096); a failed one is logged, and `--log-polls` logs them all.
 
 **What the proxy caches (1.10.0).** The rules of Sulci Cloud's chat completions route, applied here
 (`sulci.chat_rules`), so a chat app that only sets a base URL is safe without any header:
