@@ -321,7 +321,8 @@ rather than hidden.
 now averages recall and false-hit over a corpus that is 39% should-miss by
 design.
 
-**Cost:** roughly 10 minutes per `--use-sulci` run, 20+ with `--context`. This
+**Cost:** about 15 minutes per `--use-sulci` seed on an Apple-silicon laptop and roughly twice that on a 2-vCPU
+CPU machine (measured 2026-10-22: 12.6 and 27–29 minutes for `--no-sweep --agent`), more with `--context`. This
 is a nightly or on-demand job, not a per-PR one.
 
 ---
@@ -383,7 +384,7 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 # Clone
 git clone https://github.com/sulci-io/sulci-oss && cd sulci-oss
 
-# Stateless + context benchmark on the SHIPPED engine, no API key (~10 min)
+# Stateless + context benchmark on the SHIPPED engine, no API key (about 15 min a seed on Apple silicon; longer on CPU)
 python3 benchmark/run.py --use-sulci --fresh --no-sweep --context
 
 # Verified run with real embeddings + real Claude API (~25 min, ~$0.90)

@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (docs, oss-0094; no library change, no release)
+- **Three release dates.** The headings of 1.0.1, 1.1.0 and 1.12.0 gave the day each entry was written, the day before
+  the release reached PyPI. They now give the PyPI date (US Eastern): 1.0.1 2026-10-22, 1.1.0 2026-10-31, 1.12.0
+  2026-12-14, as the books on sulci.io and the site's release list already did. Every other 1.x heading already matched.
+- **The benchmark's run time.** "~10 min" in `README.md`, `LOCAL_SETUP.md`, `benchmark/README.md` and `benchmark/run.py`
+  becomes about 15 minutes a seed on an Apple-silicon laptop, longer on CPU (measured 2026-10-22: 12.6 minutes a seed on
+  the M-series machine, 27–29 on 2 vCPU).
+- `tests/test_release_dates_and_runtime.py` holds both; `tests.yml` runs it.
+
 ### Changed (examples, oss-0093; no library change, no release)
 
 - **`examples/editors/` rewritten from walks in each editor it names (2026-12-14, sulci 1.12.0, macOS).** VS Code,
@@ -49,7 +58,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `tests/test_editor_examples.py` 12 → 15: the matcher's keys, the recommended extensions, and no key in a launch
   configuration. Each new test fails on oss-0089's files.
 
-## [1.12.0] — 2026-12-13 — only an answer the model finished is cached
+## [1.12.0] — 2026-12-14 — only an answer the model finished is cached
 
 A minor release with a **behaviour change**: every path that stores an answer now stores it only if the model
 finished normally, as Sulci Cloud's chat completions route does. An answer cut off by `max_tokens`, stopped by a content
@@ -788,7 +797,7 @@ decision D), all three parts of it:
   request that stores the answer, not in telemetry's eight fields. `usage` stays optional (owner's decision,
   2026-10-31). Reaches PyPI with the next release. No code change.
 
-## [1.1.0] — 2026-10-30 — The token counts behind a cached answer, for the managed tier's Tokens Saved
+## [1.1.0] — 2026-10-31 — The token counts behind a cached answer, for the managed tier's Tokens Saved
 
 One addition, below: `sulci.with_usage` and `usage=` on `Cache.set` / `AsyncCache.aset` record the token counts of the
 LLM call that produced an answer, and the managed backend sends them, so the Sulci Cloud dashboard can show the tokens
@@ -823,7 +832,7 @@ README fix below (oss-0045) reaches PyPI with this release.
   your LLM provider, and every call waits on the model. The measured column (~87 ms p50, with its table below) is
   unchanged. PyPI's copy of the README updates with the next release.
 
-## [1.0.1] — 2026-10-21 — Security: the managed backend refuses a tenant_id instead of sharing one cache
+## [1.0.1] — 2026-10-22 — Security: the managed backend refuses a tenant_id instead of sharing one cache
 
 One change, below: on `backend="sulci"` a `tenant_id` was dropped without a word, so one cache was shared across your
 tenants; it is now refused (`TypeError`), and the proxy, LiteLLM and MCP integrations follow. Self-hosted backends

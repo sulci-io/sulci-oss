@@ -367,6 +367,11 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: pytest tests/test_editor_examples.py -v --tb=short
 
+      # oss-0094: the CHANGELOG's release dates are PyPI's (US Eastern), and no doc says the benchmark takes ten minutes.
+      - name: Release dates and benchmark run time
+        if: needs.changes.outputs.code == 'true'
+        run: pytest tests/test_release_dates_and_runtime.py -v --tb=short
+
       # ── the release guard ────────────────────────────────────────────────
       # Covers scripts/check_tag_version.py, which gates publish.yml. It has
       # no runtime dependencies and runs on every matrix leg including 3.9.
