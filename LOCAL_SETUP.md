@@ -438,7 +438,7 @@ python scripts/verify_benchmark.py        # or: make benchmark-verify
 python3 benchmark/run.py --no-sweep --queries 1000 --out /tmp/sulci-bench-q1000
 python3 benchmark/run.py --no-sweep --queries 1000 --context --out /tmp/sulci-bench-q1000
 
-# THE CANONICAL RUN — shipped engine (MiniLM), stateless + context (~10 min)
+# THE CANONICAL RUN — shipped engine (MiniLM), stateless + context (about 15 min a seed on Apple silicon; longer on CPU)
 # (the sqlite extra it needs is already installed if you followed Step 3)
 python3 benchmark/run.py --use-sulci --fresh --no-sweep --context
 ```

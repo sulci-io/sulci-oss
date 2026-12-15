@@ -35,7 +35,7 @@ suffix):
                               (--context --context-sweep)
 
 Usage:
-  # THE CANONICAL RUN — shipped engine, quotable figures. ~10 min.
+  # THE CANONICAL RUN — shipped engine, quotable figures. About 15 min a seed on Apple silicon, longer on CPU.
   pip install -e ".[sqlite]"
   python3 benchmark/run.py --use-sulci --fresh --no-sweep --context
 

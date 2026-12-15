@@ -1344,7 +1344,7 @@ The same with the context-aware pass (TF-IDF, do not cite):
 python3 benchmark/run.py --no-sweep --queries 1000 --context --out /tmp/sulci-bench-q1000-context
 ```
 
-Full benchmark on the SHIPPED engine — the only form worth citing (~10 min):
+Full benchmark on the SHIPPED engine — the only form worth citing (about 15 minutes a seed on an Apple-silicon laptop, longer on CPU):
 
 ```bash
 python3 benchmark/run.py --use-sulci --fresh --no-sweep --context --out /tmp/sulci-bench-minilm-context
