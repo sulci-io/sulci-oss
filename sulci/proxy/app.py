@@ -92,6 +92,15 @@ DESIGN DECISIONS, so they are not re-litigated
    ``stop`` / ``end_turn``: an answer cut off at 200 tokens went to a request that allowed 4,000, as if complete. The
    token limit is still not part of the scope (``sulci.chat_rules._NOT_SETTINGS``).
 
+10. **The per-call feed (1.13.0, oss-0092): ``GET /calls``.** The last ``calls`` calls (default 200; ``--calls 0`` turns it
+   off and the route answers 404), oldest first, each with what this proxy returned: ``x-sulci-cache``,
+   ``x-sulci-reason`` and ``x-sulci-observe``, the similarity of a hit, the HTTP status, the time and the model name.
+   ``?since=<seq>`` returns only newer calls and ``?limit=`` caps them. **No request or response text, and no tenant,
+   user or session id**: whether the call carried each header is a boolean. Kept in memory only, so a restart empties
+   it (``seq`` starts again at 1). ``/stats`` gains ``"calls"``: totals by label and by reason since the proxy started.
+   It is read like ``/stats``, with no authentication (decision 4): it holds less than the cache it sits beside. For a
+   stream, ``ms`` is the time to the response headers, not to the stream's end.
+
 ⚠️  CORRECTNESS WARNING — the one that matters in CI.
     A cached answer is keyed on the prompt. The repository is not in the
     prompt. A cached "the auth module looks fine" from three commits ago is a
@@ -102,9 +111,13 @@ DESIGN DECISIONS, so they are not re-litigated
 
 from __future__ import annotations
 
+import collections
 import json
 import logging
 import os
+import threading
+import time
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -272,6 +285,53 @@ def _anthropic_text(payload: dict) -> Optional[str]:
 
 
 # ── app ──────────────────────────────────────────────────────────────────
+# ── oss-0092 (1.13.0): the per-call feed (design decision 10) ───────────────────────────────────────────────────────
+
+CALLS_DEFAULT = 200
+CALLS_MAX = 10_000
+
+
+class _CallFeed:
+    """The last ``capacity`` calls' labels, in memory. Never request or response text, never an id."""
+
+    def __init__(self, capacity: int):
+        self.capacity = capacity
+        self._ring: "collections.deque[dict]" = collections.deque(maxlen=capacity)
+        self._lock = threading.Lock()
+        self._seq = 0
+        self.dropped = 0
+        self.by_cache: "collections.Counter[str]" = collections.Counter()
+        self.by_reason: "collections.Counter[str]" = collections.Counter()
+
+    def add(self, record: dict) -> None:
+        with self._lock:
+            self._seq += 1
+            record["seq"] = self._seq
+            if len(self._ring) == self.capacity:
+                self.dropped += 1
+            self._ring.append(record)
+            self.by_cache[record["cache"] or "none"] += 1
+            if record["reason"]:
+                self.by_reason[record["reason"]] += 1
+
+    def page(self, since: int, limit: int) -> dict:
+        with self._lock:
+            newer = [dict(r) for r in self._ring if r["seq"] > since][:limit]
+            return {"calls": newer, "next": newer[-1]["seq"] if newer else max(since, 0),
+                    "dropped": self.dropped, "capacity": self.capacity}
+
+    def totals(self) -> dict:
+        with self._lock:
+            return {"total": self._seq, "by_cache": dict(self.by_cache), "by_reason": dict(self.by_reason),
+                    "dropped": self.dropped}
+
+
+def _feed_capacity(calls: Any) -> int:
+    if isinstance(calls, bool) or not isinstance(calls, int) or not 0 <= calls <= CALLS_MAX:
+        raise ValueError(f"calls must be an int from 0 (off) to {CALLS_MAX}, not {calls!r}")
+    return calls
+
+
 def build_app(
     cache: Optional[Cache] = None,
     *,
@@ -280,6 +340,7 @@ def build_app(
     share_across_models: bool = False,
     timeout: float = 600.0,
     client: Optional[Any] = None,
+    calls: int = CALLS_DEFAULT,
     **cache_kwargs: Any,
 ) -> FastAPI:
     """
@@ -290,8 +351,10 @@ def build_app(
         openai_upstream / anthropic_upstream: Where misses are forwarded.
         share_across_models: If True, drop the model from the cache scope.
         client: Inject an ``httpx.AsyncClient`` (used by the test suite).
+        calls: How many recent calls ``GET /calls`` keeps (1.13.0, design decision 10); 0 turns the feed off.
         **cache_kwargs: Passed to :class:`sulci.Cache`.
     """
+    capacity = _feed_capacity(calls)
     if cache is not None and cache_kwargs:
         raise TypeError(
             "build_app() takes either an existing `cache` or `**cache_kwargs`, "
@@ -330,6 +393,8 @@ def build_app(
     app = FastAPI(title="sulci-proxy", version="1")
     app.state.cache = sulci_cache
     app.state.client = client or httpx.AsyncClient(timeout=timeout)
+    feed = _CallFeed(capacity) if capacity else None
+    app.state.calls = feed
     router = APIRouter()
 
     def _standalone(request: Request) -> bool:
@@ -375,7 +440,48 @@ def build_app(
             background=None,
         )
 
-    async def _handle(
+    async def _handle(request: Request, path: str, upstream: str, envelope, text_of) -> Response:
+        """oss-0092: every call goes through here, so the feed records exactly what the caller was answered."""
+        started = time.monotonic()
+        response = await _handle_call(request, path, upstream, envelope, text_of)
+        if feed is not None:
+            try:
+                feed.add(_record(request, path, response, started))
+            except Exception as exc:  # pragma: no cover - the feed must never break a call
+                logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
+        return response
+
+    def _record(request: Request, path: str, response: Response, started: float) -> dict:
+        h = response.headers
+        model = None
+        try:
+            body = json.loads(request._body) if getattr(request, "_body", b"") else {}
+            if isinstance(body, dict) and isinstance(body.get("model"), str):
+                model = body["model"][:120]
+        except Exception:
+            model = None
+        similarity = None
+        raw_sim = h.get("x-sulci-similarity") if h.get("x-sulci-cache") == "hit" else (
+            getattr(request.state, "sulci_similarity", None) if h.get("x-sulci-observe") else None)
+        try:
+            similarity = round(float(raw_sim), 4) if raw_sim is not None else None
+        except (TypeError, ValueError):
+            similarity = None
+        return {
+            "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "route": path,
+            "model": model,
+            "cache": h.get("x-sulci-cache"),
+            "reason": h.get("x-sulci-reason"),
+            "observe": h.get("x-sulci-observe"),
+            "similarity": similarity,
+            "status": response.status_code,
+            "ms": round((time.monotonic() - started) * 1000),
+            "scoped": {k: bool((request.headers.get(f"x-sulci-{k}-id") or "").strip())
+                       for k in ("session", "user", "tenant")},
+        }
+
+    async def _handle_call(
         request: Request, path: str, upstream: str, envelope, text_of
     ) -> Response:
         raw = await request.body()
@@ -452,6 +558,8 @@ def build_app(
                 # already counted it as a hit). Forwarded, and the fresh answer stored only if it passes the guard.
                 hit, guard_reason = None, "identifier_guard"
             observed = sulci_cache._observe_label() if observing else None
+            if observed in ("would_hit", "would_refuse"):
+                request.state.sulci_similarity = similarity   # oss-0092: the feed's similarity for a verdict
             if hit is not None:
                 return JSONResponse(
                     envelope(hit, model),
@@ -595,9 +703,22 @@ def build_app(
     @router.get("/stats")
     async def stats() -> dict:
         try:
-            return sulci_cache.stats()
+            out = sulci_cache.stats()
         except Exception as exc:  # pragma: no cover
-            return {"error": str(exc)}
+            out = {"error": str(exc)}
+        if feed is not None and isinstance(out, dict):
+            out["calls"] = feed.totals()   # oss-0092: totals by label and by reason since the proxy started
+        return out
+
+    @router.get("/calls")
+    async def recent_calls(since: int = 0, limit: int = 100):
+        """oss-0092 (1.13.0, design decision 10): the last calls' labels, oldest first. No text, no ids."""
+        if feed is None:
+            return JSONResponse({"error": {"message": "the call feed is off (sulci-proxy --calls 0)",
+                                           "type": "sulci_feed_off"}}, status_code=404)
+        page = feed.page(since, max(1, min(limit, feed.capacity)))
+        page["observing"] = observing
+        return page
 
     app.include_router(router)
     return app

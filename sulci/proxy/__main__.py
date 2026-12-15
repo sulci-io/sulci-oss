@@ -34,6 +34,9 @@ def _parser() -> argparse.ArgumentParser:
                    help="Serve nothing from the cache; record what it would have served (docs/observe.md).")
     p.add_argument("--observe-path", default=os.environ.get("SULCI_OBSERVE_PATH") or None,
                    help="The observe file (default ./sulci_observe.db). Only with --observe.")
+    # 1.13.0 (oss-0092): GET /calls keeps the last N calls' labels in memory, no text; 0 turns it off.
+    p.add_argument("--calls", type=int, default=int(os.environ.get("SULCI_PROXY_CALLS", "200")),
+                   help="How many recent calls GET /calls keeps (labels only, no text; 0 = off). Default 200.")
     p.add_argument(
         "--share-across-models",
         action="store_true",
@@ -68,6 +71,7 @@ def main(argv: Optional[list] = None) -> None:
         openai_upstream=args.openai_upstream,
         anthropic_upstream=args.anthropic_upstream,
         share_across_models=args.share_across_models,
+        calls=args.calls,
         **kwargs,
     )
     uvicorn.run(app, host=args.host, port=args.port)

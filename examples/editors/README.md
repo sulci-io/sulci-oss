@@ -67,6 +67,8 @@ Add these to your `.gitignore`:
      If you have a Sulci Cloud account, import it under **Savings preview** in the dashboard to see the same run with
      your own prices. The dashboard takes it only from a signed-in session, never with an API key.
    - **Sulci: forget observed questions and answers**: deletes the stored text when you're done. The numbers stay.
+   - To see what each call did as it happens, open `http://localhost:8787/calls` (sulci 1.13.0): the proxy's last
+     calls with their labels and reasons, and no question or answer text.
 7. To serve hits for real, run **Sulci: proxy (serve)** instead, or put Sulci in your code (see the
    [main README](../../README.md)).
 

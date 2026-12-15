@@ -1,5 +1,11 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-15 against `sulci` **1.13.0** — `check_api_surface.py --show`, its output diffed against the
+same command at oss main `1504836` (1.12.0 with oss-0091, oss-0093 and oss-0094; each tree read by AST from its own
+source): only the version banner differs, 93 lines. 1.13.0 (oss-0092) adds `GET /calls` to `sulci-proxy`, the
+`calls=200` keyword of `sulci.proxy.build_app`, the `--calls` flag and `"calls"` in the proxy's `/stats`, none of which
+the checker enumerates. A new feature in a public surface, hence a minor release. The 1.12.0 measurement follows.
+
 **Measured:** 2026-12-13 against `sulci` **1.12.0** — `check_api_surface.py --show`, its output diffed against the
 same command at `ddfcd06` (1.11.0 with oss-0089; each tree read by AST from its own source): only the version banner
 differs, 93 lines. 1.12.0 (oss-0090) stores only answers the model finished normally, in `sulci-proxy`, `Cache.set` /
@@ -854,7 +860,7 @@ undocumented-drift state these two sections exist to prevent.
 |---|---|
 | `sulci.integrations.mcp_server.build_server` | `(cache=None, *, name, read_only, default_tenant_id, instructions, **cache_kwargs) -> MCPServer` |
 | `sulci.integrations.mcp_server.main` | `(argv=None) -> None` — console script `sulci-mcp` |
-| `sulci.proxy.build_app` | `(cache=None, *, openai_upstream, anthropic_upstream, share_across_models, timeout, client, **cache_kwargs) -> FastAPI` |
+| `sulci.proxy.build_app` | `(cache=None, *, openai_upstream, anthropic_upstream, share_across_models, timeout, client, calls=200, **cache_kwargs) -> FastAPI` |
 | `sulci.proxy.__main__.main` | `(argv=None) -> None` — console script `sulci-proxy` |
 
 📌 oss-0053 (1.3.0): on `--backend sulci` the proxy passes each stored reply's upstream `usage` to `Cache.set`.
@@ -863,7 +869,8 @@ That covers non-streaming, non-tool replies only, and only when `set` accepts `u
 
 MCP tools: `cache_lookup`, `cache_stats` (`readOnlyHint=True`), `cache_store`.
 Proxy routes: `POST /v1/chat/completions`, `POST /v1/messages`, `GET /healthz`,
-`GET /stats`.
+`GET /stats`, `GET /calls` (1.13.0, oss-0092: the last `calls` calls' labels, no text, no ids; 404 with `calls=0`).
+`/stats` gains `"calls"` (totals by label and by reason) when the feed is on.
 
 **Requires `mcp>=2.0.0`.** `mcp.server.fastmcp.FastMCP` was removed in 2.0;
 the entry point is `mcp.server.MCPServer`. A `>=1.0.0` pin resolves and then

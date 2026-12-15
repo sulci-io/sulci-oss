@@ -8,6 +8,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.13.0] — 2026-12-15 — the proxy lists what each call did
+
+A minor release. `sulci-proxy` gains a read-only feed of its recent calls, so an editor, a script or a person can see
+what the cache did with each call without reading response headers. Nothing else changes. oss-0092.
+
+### Added
+- **`GET /calls` on `sulci-proxy`.** The last 200 calls, oldest first. Each record holds `seq`, `at` (UTC), `route`,
+  `model`, `cache` (the `x-sulci-cache` the caller got), `reason` (`x-sulci-reason`), `observe` (`x-sulci-observe`),
+  `similarity` (a hit's, or an observe would-hit's or would-refuse's), `status`, `ms` (for a stream, to the response
+  headers) and `scoped` (whether the session, user and tenant headers were sent). `?since=<seq>` returns only newer
+  calls; `?limit=` caps them. The page also gives `next`, `dropped` (calls pushed out of the buffer), `capacity` and
+  `observing`.
+- **No text and no ids.** A record never holds the question, the system prompt, the answer, or a tenant, user or
+  session id. A test sends a marker string in every one of those and checks it reaches neither `/calls` nor `/stats`.
+- **Memory only.** A restart empties the feed and `seq` starts again at 1. No authentication, like `/stats`: the
+  proxy is meant to listen on your machine (`--host 127.0.0.1`, the default).
+- **`--calls N`** (env `SULCI_PROXY_CALLS`, default 200, at most 10,000; `0` turns the feed off and `/calls` answers
+  404), and `build_app(..., calls=200)`.
+- **`/stats` gains `"calls"`**: totals by `x-sulci-cache` label and by reason since the proxy started.
+- `tests/test_proxy_calls.py` (19 tests); `tests.yml` runs it with the other proxy tests.
+
 ### Fixed (docs, oss-0094; no library change, no release)
 - **Three release dates.** The headings of 1.0.1, 1.1.0 and 1.12.0 gave the day each entry was written, the day before
   the release reached PyPI. They now give the PyPI date (US Eastern): 1.0.1 2026-10-22, 1.1.0 2026-10-31, 1.12.0
