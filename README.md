@@ -293,6 +293,12 @@ miss-followup | miss-session-unavailable | miss-uncacheable | bypass`; hits also
 `x-sulci-similarity`, and a response that skipped the cache says why in `x-sulci-reason`. The proxy's own `x-sulci-*`
 request headers are not forwarded upstream.
 
+**What each call did (1.13.0).** `GET /calls` lists the proxy's last 200 calls, oldest first: the `x-sulci-cache`,
+`x-sulci-reason` and `x-sulci-observe` each one was answered with, a hit's similarity, the status, the time and the
+model name. `?since=<seq>` returns only newer calls, so an editor or a script can poll it. It holds **no question, no
+answer and no tenant, user or session id** (only whether each header was sent), and it lives in memory, so a restart
+empties it. `--calls N` keeps N calls (up to 10,000); `--calls 0` turns it off. `/stats` adds the totals as `"calls"`.
+
 **What the proxy caches (1.10.0).** The rules of Sulci Cloud's chat completions route, applied here
 (`sulci.chat_rules`), so a chat app that only sets a base URL is safe without any header:
 - **Only a conversation's first question** is looked up and stored. A request carrying earlier turns (a user,
