@@ -8,7 +8,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added (proxy, oss-0095; ships in the next release)
+## [1.14.0] — 2026-12-15 — the proxy takes any OpenAI-compatible base URL, and leaves polls out of its log
+
+A minor release, for `sulci-proxy` only. It gains `--openai-base-url`, so a miss can go to any OpenAI-compatible
+provider by its documented base URL (Gemini's included), and it stops writing an access-log line for each successful
+poll of `/calls`, `/stats` and `/healthz`, which an editor panel makes every second. Nothing outside the proxy changes.
+oss-0095 and oss-0096; the release is oss-0097.
+
+### Added
 - **`sulci-proxy --openai-base-url URL`** (env `SULCI_OPENAI_BASE_URL`, `build_app(openai_base_url=…)`): forward a miss
   to `URL/chat/completions`, exactly as an OpenAI SDK's `base_url` does. Paste any OpenAI-compatible provider's
   documented base URL unchanged. Gemini's `https://generativelanguage.googleapis.com/v1beta/openai/` could not be used
@@ -19,7 +26,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - `tests/test_proxy_base_url.py` (15, against a stub upstream that records each URL); `tests.yml` runs it with the
   other proxy tests.
 
-### Changed (proxy, oss-0096; ships in the next release)
+### Changed
 - **`sulci-proxy` no longer logs successful polls.** A `GET` (or `HEAD`) of `/calls`, `/stats` or `/healthz` that is
   answered below 400 writes no access-log line. An editor panel reads `/calls` and `/stats` every second, and those lines
   buried the proxy's real traffic and errors. Every other request is logged as before, and so is a poll that fails (for

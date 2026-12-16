@@ -287,6 +287,11 @@ export OPENAI_BASE_URL=http://localhost:8787/v1
 export ANTHROPIC_BASE_URL=http://localhost:8787
 ```
 
+**Any OpenAI-compatible provider (1.14.0).** `--openai-base-url URL` (env `SULCI_OPENAI_BASE_URL`) forwards a miss to
+`URL/chat/completions`, exactly as an OpenAI SDK's `base_url` does, so a provider's documented OpenAI-compatible base
+URL works unchanged; Gemini's is `https://generativelanguage.googleapis.com/v1beta/openai/`. `--openai-upstream` still
+takes a host and appends `/v1/chat/completions`. Give one or the other: both are refused.
+
 Serves `POST /v1/chat/completions` and `POST /v1/messages`, plus `/healthz`
 and `/stats`. Every response carries `x-sulci-cache: hit | miss |
 miss-followup | miss-session-unavailable | miss-uncacheable | bypass`; hits also carry
@@ -299,7 +304,7 @@ model name. `?since=<seq>` returns only newer calls, so an editor or a script ca
 answer and no tenant, user or session id** (only whether each header was sent), and it lives in memory, so a restart
 empties it. `--calls N` keeps N calls (up to 10,000); `--calls 0` turns it off. `/stats` adds the totals as `"calls"`.
 Because these routes are polled, a successful `GET /calls`, `/stats` or `/healthz` is left out of the proxy's access log
-(unreleased, oss-0096); a failed one is logged, and `--log-polls` logs them all.
+(1.14.0); a failed one is logged, and `--log-polls` logs them all.
 
 **What the proxy caches (1.10.0).** The rules of Sulci Cloud's chat completions route, applied here
 (`sulci.chat_rules`), so a chat app that only sets a base URL is safe without any header:

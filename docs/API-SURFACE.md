@@ -1,5 +1,12 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-15 against `sulci` **1.14.0** — `check_api_surface.py --show`, its output diffed against the
+same command at oss main `a4453a7` (1.13.0 with oss-0095 and oss-0096; each tree read by AST from its own source):
+only the version banner differs, 93 lines. 1.14.0 adds `sulci-proxy --openai-base-url` (env `SULCI_OPENAI_BASE_URL`),
+the `openai_base_url` keyword of `sulci.proxy.build_app`, and `--log-polls` (env `SULCI_PROXY_LOG_POLLS`) with the
+access-log filter in `sulci.proxy.access_log`, none of which the checker enumerates. A new feature in a public surface,
+hence a minor release. The 1.13.0 measurement follows.
+
 **Measured:** 2026-12-15 against `sulci` **1.13.0** — `check_api_surface.py --show`, its output diffed against the
 same command at oss main `1504836` (1.12.0 with oss-0091, oss-0093 and oss-0094; each tree read by AST from its own
 source): only the version banner differs, 93 lines. 1.13.0 (oss-0092) adds `GET /calls` to `sulci-proxy`, the
