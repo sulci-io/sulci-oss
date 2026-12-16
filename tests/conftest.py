@@ -71,6 +71,13 @@ from pathlib import Path as _Path
 
 _sys.path.insert(0, str(_Path(__file__).parent))
 
+# oss-0099: on macOS, the settings that let the whole suite run in one process (several OpenMP runtimes, gRPC's
+# fork handler, the open-file limit). They must be in place before any test module imports torch, faiss or grpc, so
+# they are applied here, at load time. A no-op on Linux and Windows. See tests/_macos_process.py.
+from _macos_process import macos_process_settings as _macos_process_settings  # noqa: E402
+
+MACOS_CHANGED = _macos_process_settings()
+
 import pytest as _pytest  # noqa: E402
 from _fake_embedder import FakeEmbedder as _FakeEmbedder  # noqa: E402
 
