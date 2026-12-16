@@ -8,6 +8,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Tests (oss-0099; no library change, no release)
+- **The whole suite runs in one pytest process on macOS**: `pytest tests/ sulci/tests/`, publish.yml's own command.
+  Until now it died on a Mac with "Abort trap: 6" or a segfault, so it had to run a file or a CI step at a time (`make
+  test-per-file`). Measured 2026-12-15 on an M-series Mac, three problems were stacked: faiss, torch, scikit-learn and
+  milvus-lite each load their own OpenMP runtime, and the runtimes crash each other's worker threads even with
+  `KMP_DUPLICATE_LIB_OK=TRUE`; gRPC's fork handler (pymilvus's grpcio) aborted the process when a test started another
+  process; and macOS's default limit of 256 open files stopped the run at 45%. `tests/conftest.py` now sets
+  `KMP_DUPLICATE_LIB_OK=TRUE`, `OMP_NUM_THREADS=1` and `GRPC_ENABLE_FORK_SUPPORT=0` (unless already set) and raises
+  the soft open-file limit to 10,240 (warning if a low hard limit keeps it under 4,096), on macOS only and before any
+  test imports those libraries. With them the suite passed in one process: 1,979 passed, 93 skipped, 0 failed, in 78
+  s. Linux and Windows are unchanged.
+- The settings live in `tests/_macos_process.py`, not a repository-root `conftest.py`, which would put the checkout on
+  `sys.path` and test it instead of the installed package. `tests/test_macos_one_process.py` (14) holds their
+  behaviour on every OS; `tests.yml` runs it.
+
 ## [1.14.0] — 2026-12-15 — the proxy takes any OpenAI-compatible base URL, and leaves polls out of its log
 
 A minor release, for `sulci-proxy` only. It gains `--openai-base-url`, so a miss can go to any OpenAI-compatible

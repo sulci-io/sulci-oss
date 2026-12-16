@@ -5,7 +5,10 @@
 # faiss-cpu and torch each ship their own libomp on macOS. When a single
 # Python process loads both (which `make test-all` and `make verify` do),
 # Intel's OpenMP runtime aborts unless this flag is set. Linux uses one
-# system libomp and is unaffected. See CONTRIBUTING.md for details.
+# system libomp and is unaffected. On its own it is not enough for the whole
+# suite in one process: tests/conftest.py (oss-0099) also sets
+# OMP_NUM_THREADS=1 and GRPC_ENABLE_FORK_SUPPORT=0 and raises the open-file
+# limit, on macOS, for any pytest run (tests/_macos_process.py has the measurements).
 export KMP_DUPLICATE_LIB_OK := TRUE
 
 PYTHON = python3
