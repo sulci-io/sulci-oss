@@ -322,3 +322,58 @@ def test_the_guide_keeps_personal_files_out_of_git():
     guide = _guide()
     block = guide.split("Add these to your `.gitignore`:", 1)[1].split("```")[1]
     assert {ln.strip() for ln in block.splitlines() if ln.strip()} == {".env", ".sulci/", ".claude/settings.local.json"}
+
+
+# ── oss-0100: the Sulci Cache extension leads (the 2026-12-16 walks) ──────────────────────────────────────────────────
+
+EXTENSION_ID = "sulci-labs.sulci-cache"
+RELEASE = "https://github.com/sulci-io/sulci-devtools/releases/download/vscode-v0.1.0/"
+
+
+def test_the_guide_leads_with_the_extension():
+    guide = _guide()
+    ext = guide.index("## The Sulci Cache extension")
+    assert ext < guide.index("## Without the extension: the VS Code run recipe")
+    assert ext < guide.index("## Without the extension: Grok Build (formerly Cursor) and Devin Desktop (formerly ")
+    # the intro points at it before anything else
+    assert guide.index("](#the-sulci-cache-extension)") < guide.index("## What you need")
+    # the old heading said no extension was needed; it is gone
+    assert "no Sulci extension needed" not in guide
+
+
+def test_the_extension_is_installed_as_walked():
+    flat = " ".join(_guide().split())
+    # VS Code: by ID, because a search for the name did not list it (W1)
+    assert f"`@id:{EXTENSION_ID}`" in flat
+    assert "**Trust Publisher & Install**" in flat
+    # Grok Build and Devin Desktop: the release's .vsix, checked against its sha256 (W2, W3)
+    for name in ("sulci-cache.vsix", "sulci-cache.vsix.sha256"):
+        assert f"curl -LO {RELEASE}{name}" in _guide()
+    assert "shasum -a 256 -c sulci-cache.vsix.sha256" in flat
+    assert "**Extensions: Install from VSIX…**" in flat
+    # the extension needs a trusted folder; Devin Desktop asks on install (W3)
+    assert "**Trust Workspace & Install**" in flat
+
+
+def test_the_extension_steps_say_which_python_wins():
+    flat = " ".join(_guide().split())
+    # W1: the setting won over the selected interpreter
+    assert "The `sulciCache.pythonPath` setting, if you set it, comes first" in flat
+    for step in ("**Set up this project.**", "**Start (observe).**", "**Summary**", "**Stop** (■)"):
+        assert step in flat, step
+
+
+def test_the_walked_table_covers_each_extension_install():
+    flat = " ".join(_guide().split())
+    assert "### The extension" in flat and "### The recipes and the MCP server" in flat
+    for row in (f"| VS Code | the Marketplace (`@id:{EXTENSION_ID}`) | trust the publisher |",
+                "| Grok Build (formerly Cursor) | `sulci-cache.vsix` | nothing | 3.34.23 |",
+                "| Devin Desktop (formerly Windsurf) | `sulci-cache.vsix` | trust the folder | 3.17.19 |"):
+        assert row in flat, row
+
+
+def test_the_guide_names_identifier_guard():
+    # W2: an answer mentioning "(2FA)" was not stored; the Calls row said identifier_guard
+    flat = " ".join(_guide().split())
+    assert "(`identifier_guard`)" in flat
+    assert "`2FA`" in flat
