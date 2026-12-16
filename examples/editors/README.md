@@ -1,8 +1,15 @@
 # Try Sulci from your editor
 
-Use this to try Sulci on an AI app or agent you're building, without leaving your editor. The recipes below were
-walked end to end on 2026-12-14 in the editors they name (see [Walked with](#walked-with)): VS Code, Grok Build
-(formerly Cursor), Devin Desktop (formerly Windsurf), PyCharm, and Claude Code for the MCP server.
+Use this to try Sulci on an AI app or agent you're building, without leaving your editor.
+
+- **In VS Code, Grok Build (formerly Cursor) or Devin Desktop (formerly Windsurf), use the
+  [Sulci Cache extension](#the-sulci-cache-extension).** It sets up your project, starts the proxy, and shows each
+  call in a panel. It was walked end to end on 2026-12-16 in all three editors.
+- **Without the extension**, the recipes further down do the same with plain tasks and launch configurations, for
+  those editors and for PyCharm. There's also an MCP server for your editor's agent. These were walked end to end on
+  2026-12-14 in the editors they name.
+
+[Walked with](#walked-with) lists what each walk covered.
 
 The safe way to start is **observe mode**. The app runs exactly as it does today: every call goes to your model and
 gets your model's answer. Next to each call, Sulci records what it *would* have served from the cache. Afterwards you
@@ -24,7 +31,8 @@ serve them.
 - **VS Code and VS Code-based editors:** Microsoft's Python extension (`ms-python.python`). It brings the Python
   Debugger (`ms-python.debugpy`), which the `debugpy` launch type needs, and it provides
   `${command:python.interpreterPath}`, which the tasks use. Without it, the editor can't start the `debugpy` launch
-  configuration, and the tasks can't find Python.
+  configuration, and the tasks can't find Python. The Sulci Cache extension uses it too, to find the interpreter
+  you selected.
 
 Add these to your `.gitignore`:
 
@@ -37,7 +45,86 @@ Add these to your `.gitignore`:
 `.sulci/` holds the observe file, which keeps a sample of questions and answers in clear text.
 `.claude/settings.local.json` is where Claude Code records your own approval of a project's MCP server.
 
-## VS Code: the run recipe (no Sulci extension needed)
+## The Sulci Cache extension
+
+**Sulci Cache** (`sulci-labs.sulci-cache`) is Sulci Labs' extension for VS Code and the editors built on it. It runs
+the observe recipe below for you:
+- It adds a launch configuration to your project.
+- It starts and stops the proxy in a terminal you can see.
+- It lists each call in a **Calls** view as it happens.
+
+You still need the Python side from [What you need](#what-you-need) installed in your project's interpreter. The
+extension asks for sulci 1.13.0 or later. With 1.14.0 the proxy's log isn't filled with the panel's polls.
+
+### Install it
+
+- **VS Code:** install it from the Marketplace. In the Extensions view, search for `@id:sulci-labs.sulci-cache`.
+  Searching for the name alone may list other extensions first. On the first install, VS Code asks whether you trust
+  the publisher Sulci Labs and notes that it isn't verified. Choose **Trust Publisher & Install**.
+- **Grok Build and Devin Desktop** install extensions from Open VSX, where Sulci Cache isn't listed yet. Install it
+  from the release file instead. Download it and check it:
+
+  ```
+  curl -LO https://github.com/sulci-io/sulci-devtools/releases/download/vscode-v0.1.0/sulci-cache.vsix
+  curl -LO https://github.com/sulci-io/sulci-devtools/releases/download/vscode-v0.1.0/sulci-cache.vsix.sha256
+  shasum -a 256 -c sulci-cache.vsix.sha256
+  ```
+
+  The last line should print `sulci-cache.vsix: OK`. Then run **Extensions: Install from VSIX…** from the Command
+  Palette and pick the file. The editor lists the publisher as `sulci-labs`.
+- **The folder must be trusted.** The extension runs Python from your project, so it is off in Restricted Mode. If
+  the editor opened your app's folder in Restricted Mode, trust the folder. Devin Desktop asks while it installs.
+  Choose **Trust Workspace & Install**.
+
+### Try it on your app
+
+1. **Open your app's own folder**, the one with your app's code and its `.venv`. Select that `.venv`'s interpreter
+   (**Python: Select Interpreter**).
+2. **Click the Sulci icon (≋).** It's in the activity bar. In Grok Build it sits at the top of the side bar.
+3. **Set up this project.** The extension reads your app's source on your machine and reports how it calls a model,
+   for example `OpenAI SDK found (app.py:14)`. It then shows a diff that adds a **Run app through Sulci (observe)**
+   configuration to `.vscode/launch.json`. Nothing is written until you click **Add**. A second run says there is
+   nothing to change.
+4. **Start (observe).** The proxy starts in a task terminal whose first line shows the Python it runs, for example
+   `…/your-app/.venv/bin/python -m sulci.proxy … --observe`. The first start loads (and may download) the embedding
+   model. Wait for `Uvicorn running on http://127.0.0.1:8787`. The Calls view then says *Observing on port 8787: run
+   your app*. The extension puts its files in `.sulci/`, which ignores itself in git.
+5. **Run your app** through the proxy: from a terminal with the base URL set, or with the launch configuration Set up
+   added. For example:
+
+   ```
+   OPENAI_BASE_URL=http://127.0.0.1:8787/v1 .venv/bin/python app.py
+   ```
+
+   Each call shows up as a row in the Calls view: would-hit (with its similarity), would-miss or skipped, the model,
+   and your model's time. The status bar counts this window's calls. If a row ends with a reason, the cache would
+   have treated that call differently. For example, `identifier_guard` means the answer wasn't stored (see
+   [What gets skipped](#what-gets-skipped)). If the panel is narrow, the reason is cut off: hover over the row to see
+   the proxy's headers and the reason in words.
+6. **Summary** (the Calls view's `…` menu) writes `.sulci/observe-summary.json`, with numbers only. It then offers to
+   open **Savings preview** in the Sulci dashboard, where you can import the file to see the run priced (you sign in
+   there).
+   - The file counts every observed run kept in this folder's `.sulci/`, from any editor. The status bar counts only
+     this window's calls, so the two numbers can differ.
+   - In the macOS file dialog, `.sulci` is hidden. Press **⌘⇧.** to show hidden files, or **⌘⇧G** and type the path.
+7. **Stop** (■) stops the proxy. The rows stay, marked *earlier run*.
+
+The same menu has **Rate**, **Report**, **Status** and **Forget**, which run the `python -m sulci.observe` tools
+described in the recipe below. **⚡** switches the proxy to serving from the cache, after asking.
+
+### Good to know
+
+- **Which Python.** The extension runs the interpreter your Python extension has selected. The `sulciCache.pythonPath`
+  setting, if you set it, comes first, even when you've selected another interpreter. Without either, it runs
+  `python3`. The task terminal's first line shows which one it used.
+- **A small run says little.** A few calls let you see the extension work. A report worth reading needs your app's
+  real traffic.
+- **Removing it.** In Grok Build, after **Uninstall**, the extension stays in the list until you run **Developer:
+  Reload Window**.
+- **Not through the extension yet:** the OpenAI Responses API, Gemini, and streamed calls. **Set up this project**
+  warns about the first two, and streamed calls show as skipped. See [What gets skipped](#what-gets-skipped).
+
+## Without the extension: the VS Code run recipe
 
 1. Copy [`vscode/tasks.json`](vscode/tasks.json), [`vscode/launch.json`](vscode/launch.json) and
    [`vscode/extensions.json`](vscode/extensions.json) into your project's `.vscode/` folder. If you already have those
@@ -82,7 +169,7 @@ Python. The Node debugger doesn't read `.env` by itself: once you have a `.env`,
 `"envFile": "${workspaceFolder}/.env"` to that configuration. (The Node configuration was not part of the
 2026-12-14 walks.)
 
-## Grok Build (formerly Cursor) and Devin Desktop (formerly Windsurf)
+## Without the extension: Grok Build (formerly Cursor) and Devin Desktop (formerly Windsurf)
 
 Both read the same `.vscode/tasks.json`, `.vscode/launch.json` and `.vscode/extensions.json`, and both install
 Microsoft's Python extensions from the Open VSX registry. Follow the VS Code recipe above, with these differences:
@@ -209,6 +296,9 @@ These are forwarded, and the answer is never stored:
 - **Answers the model didn't finish** (sulci 1.12.0): cut off by `max_tokens`, stopped by a content filter, or ending
   any other way than OpenAI `stop` / Anthropic `end_turn`. The proxy says `finish_length` (or the reason) in
   `x-sulci-reason`. If your app sets a small `max_tokens`, raise it, or nothing is cached.
+- **Answers that name a code or number the question doesn't** (`identifier_guard`). An answer about error E42 must
+  never answer a question about E24, so an answer whose codes differ from the question's is not stored. Abbreviations
+  with a digit count as codes too, so an answer that mentions `2FA` to a question that doesn't isn't stored either.
 
 And this doesn't work through the proxy at all:
 
@@ -223,6 +313,29 @@ its port from a dev container or a Codespace.
 
 ## Walked with
 
+### The extension
+
+Sulci Cache 0.1.0 was walked end to end on 2026-12-16, on macOS (Apple silicon), with sulci 1.14.0 and Python 3.15.2
+in the app's `.venv`. In each editor, a walk covered these steps:
+1. install the extension;
+2. **Set up this project** found the OpenAI SDK;
+3. **Start (observe)** ran the proxy with the selected interpreter;
+4. the app, run from a terminal with `OPENAI_BASE_URL` set, asked one question in two wordings, and the Calls view
+   showed the second as a would-hit;
+5. **Summary** wrote the file;
+6. **Stop** stopped the proxy.
+
+Running the app with the launch configuration that Set up adds was not part of these walks. Importing the summary
+into Savings preview was walked once, from VS Code.
+
+| Editor | Installed from | Asked on install | Versions |
+|---|---|---|---|
+| VS Code | the Marketplace (`@id:sulci-labs.sulci-cache`) | trust the publisher | |
+| Grok Build (formerly Cursor) | `sulci-cache.vsix` | nothing | 3.34.23 |
+| Devin Desktop (formerly Windsurf) | `sulci-cache.vsix` | trust the folder | 3.17.19 |
+
+### The recipes and the MCP server
+
 Each recipe was run end to end on 2026-12-14, on macOS (Apple silicon), with sulci 1.12.0 and Python 3.12. A walk
 means: the run recipe printed the app's answers and `Sulci: observe status` showed one would-miss and one would-hit
 for a question asked twice in different words; the MCP server answered `cache_stats`, stored an answer, and returned
@@ -236,5 +349,6 @@ it for a reworded question.
 | PyCharm | ✅ | n/a | 2026.3.1 |
 | Claude Code in JetBrains Air (PyCharm) | n/a | ✅ `.mcp.json` | Claude Code 2.1.346 |
 
-Not walked: the Node launch configuration, Windows and Linux, other JetBrains IDEs, and other VS Code-based editors.
+Not walked, with or without the extension: the Node launch configuration, Windows and Linux, other JetBrains IDEs, and
+other VS Code-based editors.
 If you try one of them, the files should work the same way, but we haven't checked.

@@ -8,6 +8,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Docs (oss-0100; no library change, no release)
+- **`examples/editors/README.md` leads with the Sulci Cache extension** (`sulci-labs.sulci-cache` 0.1.0, from
+  sulci-devtools), walked end to end on 2026-12-16 in VS Code, Grok Build and Devin Desktop with sulci 1.14.0:
+  - how to install it in each editor (the Marketplace by `@id:`, or the release's `.vsix` with its checksum while it
+    isn't on Open VSX);
+  - the prompt each editor showed (trust the publisher, nothing, trust the folder);
+  - the steps from Set up to Stop;
+  - which Python it runs (`sulciCache.pythonPath` comes first);
+  - what the Calls view and Summary count.
+
+  The tasks, launch configurations, PyCharm recipe and MCP server stay as the way to do it without the extension.
+  **What gets skipped** now names `identifier_guard`: an answer whose codes differ from the question's is not
+  stored, and an abbreviation with a digit, such as `2FA`, counts as a code. The main README's "Try it from your
+  editor" names the extension.
+
 ### Tests (oss-0099; no library change, no release)
 - **The whole suite runs in one pytest process on macOS**: `pytest tests/ sulci/tests/`, publish.yml's own command.
   Until now it died on a Mac with "Abort trap: 6" or a segfault, so it had to run a file or a CI step at a time (`make
