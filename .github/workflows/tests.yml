@@ -206,11 +206,10 @@ jobs:
 
       - name: Install Redis (Linux only)
         if: needs.changes.outputs.code == 'true' && runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y redis-server
-          sudo service redis-server start
-          redis-cli ping
+        # oss-0098: one script for all three workflows; an unrelated apt source failing is a warning, not a red job.
+        # The step is capped: a stalled apt mirror once held three legs to the job's ceiling (2026-08-19, #151).
+        timeout-minutes: 5
+        run: bash scripts/ci_install_redis.sh
 
       - name: Install
         if: needs.changes.outputs.code == 'true'
@@ -381,7 +380,7 @@ jobs:
       # the failure family §0 records four times over.
       - name: Release guard (tag vs pyproject)
         if: needs.changes.outputs.code == 'true'
-        run: pytest tests/test_tag_version.py tests/test_release_gate.py -v --tb=short
+        run: pytest tests/test_tag_version.py tests/test_release_gate.py tests/test_ci_install_redis.py -v --tb=short
 
       # oss-0068: this repository is public, so it doesn't name the managed platform's internal test environment
       # (see the test's docstring). Docs-only changes can add a mention too, so this step has no `code` condition.
