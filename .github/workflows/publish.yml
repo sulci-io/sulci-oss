@@ -49,11 +49,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install Redis
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y redis-server
-          sudo service redis-server start
-          redis-cli ping
+        # oss-0098: one script for all three workflows; an unrelated apt source failing is a warning, not a red job.
+        # The step is capped: a stalled apt mirror once held three legs to the job's ceiling (2026-08-19, #151).
+        timeout-minutes: 5
+        run: bash scripts/ci_install_redis.sh
 
       - name: Install test dependencies
         run: pip install ".[sqlite,redis,langchain,llamaindex]" qdrant-client "pytest<9.2" pytest-cov httpx pytest-asyncio==0.21.1

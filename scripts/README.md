@@ -16,6 +16,7 @@ verification more reliably than ad-hoc shell loops.
 | `check_api_surface.py` | `docs/API-SURFACE.md` agrees with the code, by AST (`make check-api`; `--show` prints the surface) | ~1s | none |
 | `check_ci_test_coverage.py` | Every test file is run by some CI step (`make check-ci-coverage`) | ~0s | none |
 | `check_release_ready.py` | Release pre-flight: version restatements agree, no retired figure outside a retraction, `sulci[all]` installs on the Python floor (`make release-check`) | seconds | none |
+| `ci_install_redis.sh` | CI only: installs and starts redis-server on an Ubuntu runner for tests.yml, publish.yml and release-gate.yml; an `apt-get update` error from an unrelated source is a warning, not a failure (oss-0098) | ~10-20s on a runner | none |
 | `check_tag_version.py` | The tag about to be pushed matches `pyproject.toml` (`make check-tag TAG=vX.Y.Z`; also CI's release-guard) | ~0s | none |
 | `_make_issues.py`, `_make_more_issues.py`, `_make_web_issue.py`, `_update_contributing_v2.py` | One-off generators from the v0.4.0 era, kept for lineage; not part of any check | — | none |
 
