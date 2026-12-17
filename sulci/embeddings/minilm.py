@@ -29,7 +29,9 @@ class MiniLMEmbedder:
         except ImportError:
             raise ImportError(
                 "sentence-transformers not found.\n"
-                "Install with: pip install \"sulci[chroma]\"  (or any backend extra)"
+                # oss-0102 (S8): this named sulci[chroma], which installs ChromaDB too; the local default backend
+                # (Cache's examples, sulci-proxy's --backend) is sqlite, whose extra brings only sentence-transformers.
+                "Install with: pip install \"sulci[sqlite]\"  (or your backend's extra, such as \"sulci[qdrant]\")"
             )
         model_id    = self.MODELS.get(model_name, model_name)
         self._model = SentenceTransformer(model_id)

@@ -8,6 +8,11 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (oss-0102; ships in the next release)
+- **The install hint when sentence-transformers is missing** (`MiniLMEmbedder`) said `pip install "sulci[chroma]"`,
+  which installs ChromaDB too. It now names `sulci[sqlite]`, the extra of the local default backend (`Cache`'s
+  examples, `sulci-proxy --backend`), or your backend's extra. `tests/test_minilm_install_hint.py`.
+
 ### Fixed (oss-0101; ships in the next release)
 - **`2FA` is not an identifier.** The pattern that removes "Microsoft 365" before identifiers are read
   (`sulci.chat_rules.PRODUCT_NAMES`) now also removes `2FA` and `2FAs`, in any case, on both sides, as Sulci Cloud's
