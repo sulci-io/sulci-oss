@@ -72,7 +72,10 @@ NOT_IDS = frozenset({"AM", "PM", "H", "HR", "HRS", "ST", "ND", "RD", "TH", "S", 
 #: question that did not say 365 (`identifier_guard`, never stored): much of a help desk's traffic. Only these whole
 #: names, removed before identifiers are read on BOTH sides; a bare number ("error 404", "room 301") stays an
 #: identifier, and so does any other code. Reviewed independently before merge (owner, 11-15 22:12).
-PRODUCT_NAMES = re.compile(r"\b(?:microsoft|office|windows|dynamics)[ -]?365\b|\b[mo]365\b", _F)
+#: oss-0101 (the gateway's 0748, the 12-16 extension walk, W2): "2FA" (two-factor authentication) is a term, not a
+#: code. An answer that said "(2FA)" for a question that did not was never stored. Only 2FA: 3D/2D, 4G/5G, IPv4/IPv6
+#: and 720p/1080p stay identifiers, because there the digit is the meaning and an embedding barely sees it.
+PRODUCT_NAMES = re.compile(r"\b(?:microsoft|office|windows|dynamics)[ -]?365\b|\b[mo]365\b|\b2fas?\b", _F)
 
 #: A vague follow-up leans on what was said before ("How do I reset it?", "And for customers?").
 FOLLOWUP = re.compile(
@@ -201,7 +204,7 @@ def _strip(digits: str) -> str:
 
 def ids(text: Optional[str]) -> frozenset:
     """The identifiers in a text, normalised as B8 does: "E-42", "e42", "E 42" and "E042" are all "E42"."""
-    t = PRODUCT_NAMES.sub(" ", text or "")   # 0533 (F8): "Microsoft 365" is a product, not an identifier
+    t = PRODUCT_NAMES.sub(" ", text or "")   # 0533 (F8): "Microsoft 365" is a product; oss-0101: "2FA" a term
     out = set()
     for m in SPACED_CODE.finditer(t):
         out.add(m.group(1) + _strip(m.group(2)))

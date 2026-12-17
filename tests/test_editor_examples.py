@@ -377,3 +377,5 @@ def test_the_guide_names_identifier_guard():
     flat = " ".join(_guide().split())
     assert "(`identifier_guard`)" in flat
     assert "`2FA`" in flat
+    # oss-0101: 2FA is a term from the next release; digit-only siblings stay codes
+    assert "Up to sulci 1.14.0" in flat and "`IPv4` answer never answers an `IPv6` question" in flat
