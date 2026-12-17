@@ -8,12 +8,19 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed (oss-0102; ships in the next release)
+## [1.15.0] — 2026-12-17 — `2FA` is not an identifier
+
+A minor release. The identifier guard reads `2FA` as a term, not a code, as Sulci Cloud's hosted route does since
+sulci-platform 0748: an answer that mentions 2FA for a question that doesn't is stored again. When
+sentence-transformers is missing, the install hint names `sulci[sqlite]`. The editors guide leads with the Sulci Cache
+extension, and the whole test suite runs in one process on macOS. oss-0099 to oss-0102; the release is oss-0103.
+
+### Fixed (oss-0102)
 - **The install hint when sentence-transformers is missing** (`MiniLMEmbedder`) said `pip install "sulci[chroma]"`,
   which installs ChromaDB too. It now names `sulci[sqlite]`, the extra of the local default backend (`Cache`'s
   examples, `sulci-proxy --backend`), or your backend's extra. `tests/test_minilm_install_hint.py`.
 
-### Fixed (oss-0101; ships in the next release)
+### Fixed (oss-0101)
 - **`2FA` is not an identifier.** The pattern that removes "Microsoft 365" before identifiers are read
   (`sulci.chat_rules.PRODUCT_NAMES`) now also removes `2FA` and `2FAs`, in any case, on both sides, as Sulci Cloud's
   gateway does since sulci-platform 0748 (`9a89268b`). In the 12-16 walk of the Sulci Cache extension, an answer that
@@ -24,7 +31,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   6,494 and 6,498; the same method at `744cbb43` gives the previous fixture byte for byte). A test checks 2FA both ways.
 - `examples/editors/README.md`: What gets skipped says 2FA is a term from the next release.
 
-### Docs (oss-0100; no library change, no release)
+### Docs (oss-0100)
 - **`examples/editors/README.md` leads with the Sulci Cache extension** (`sulci-labs.sulci-cache` 0.1.0, from
   sulci-devtools), walked end to end on 2026-12-16 in VS Code, Grok Build and Devin Desktop with sulci 1.14.0:
   - how to install it in each editor (the Marketplace by `@id:`, or the release's `.vsix` with its checksum while it
@@ -36,10 +43,10 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
   The tasks, launch configurations, PyCharm recipe and MCP server stay as the way to do it without the extension.
   **What gets skipped** now names `identifier_guard`: an answer whose codes differ from the question's is not
-  stored, and an abbreviation with a digit, such as `2FA`, counts as a code. The main README's "Try it from your
+  stored, and an abbreviation with a digit counts as a code (`2FA` no longer does: see oss-0101 above). The main README's "Try it from your
   editor" names the extension.
 
-### Tests (oss-0099; no library change, no release)
+### Tests (oss-0099)
 - **The whole suite runs in one pytest process on macOS**: `pytest tests/ sulci/tests/`, publish.yml's own command.
   Until now it died on a Mac with "Abort trap: 6" or a segfault, so it had to run a file or a CI step at a time (`make
   test-per-file`). Measured 2026-12-15 on an M-series Mac, three problems were stacked: faiss, torch, scikit-learn and

@@ -1,5 +1,11 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-17 against `sulci` **1.15.0** — `check_api_surface.py --show`, its output diffed against the
+same command at oss-0102's tree `bcddb173` (1.14.0 with oss-0099 to oss-0102; each tree read by AST from its own
+source): only the version banner differs, 93 lines. 1.15.0 changes what the identifier guard reads (`2FA` is a term,
+`sulci.chat_rules.PRODUCT_NAMES`) and the text of one ImportError; no name, signature or default changes. A change in
+which answers are stored, hence a minor release, as for 1.12.0. The 1.14.0 measurement follows.
+
 **Measured:** 2026-12-15 against `sulci` **1.14.0** — `check_api_surface.py --show`, its output diffed against the
 same command at oss main `a4453a7` (1.13.0 with oss-0095 and oss-0096; each tree read by AST from its own source):
 only the version banner differs, 93 lines. 1.14.0 adds `sulci-proxy --openai-base-url` (env `SULCI_OPENAI_BASE_URL`),
