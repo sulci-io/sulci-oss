@@ -366,6 +366,11 @@ jobs:
         if: needs.changes.outputs.code == 'true'
         run: pytest tests/test_editor_examples.py -v --tb=short
 
+      # oss-0102 (S8): the install hint when sentence-transformers is missing names sulci[sqlite].
+      - name: MiniLM install hint
+        if: needs.changes.outputs.code == 'true'
+        run: pytest tests/test_minilm_install_hint.py -v --tb=short
+
       # oss-0099: tests/conftest.py lets the whole suite run in one process on macOS (libomp, grpc's fork handler,
       # the open-file limit). Its settings apply on macOS only; the tests run everywhere.
       - name: One-process suite on macOS (test settings)
