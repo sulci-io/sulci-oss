@@ -299,7 +299,7 @@ These are forwarded, and the answer is never stored:
 - **Answers that name a code or number the question doesn't** (`identifier_guard`). An answer about error E42 must
   never answer a question about E24, so an answer whose codes differ from the question's is not stored. Abbreviations
   with a digit count as codes too, so an `IPv4` answer never answers an `IPv6` question. Up to sulci 1.14.0 that
-  included `2FA`: an answer that mentions it to a question that doesn't isn't stored. From the next release, `2FA` is
+  included `2FA`: an answer that mentions it to a question that doesn't isn't stored. From sulci 1.15.0, `2FA` is
   read as a term, as Sulci Cloud already reads it.
 
 And this doesn't work through the proxy at all:
