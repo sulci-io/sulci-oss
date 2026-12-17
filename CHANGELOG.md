@@ -8,6 +8,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (oss-0101; ships in the next release)
+- **`2FA` is not an identifier.** The pattern that removes "Microsoft 365" before identifiers are read
+  (`sulci.chat_rules.PRODUCT_NAMES`) now also removes `2FA` and `2FAs`, in any case, on both sides, as Sulci Cloud's
+  gateway does since sulci-platform 0748 (`9a89268b`). In the 12-16 walk of the Sulci Cache extension, an answer that
+  said "(2FA)" for a question that did not was labelled `identifier_guard` and never stored. Everything else is
+  unchanged: `E42`, `404`, `U2F` and codes beside 2FA still count, and so do terms whose digit is the meaning
+  (`3D`/`2D`, `4G`/`5G`, `IPv4`/`IPv6`, `720p`/`1080p`).
+- `tests/fixtures/chat_rules_parity.json` regenerated from the gateway at `9a89268b`: 6,528 strings and 6,533 pairs (was
+  6,494 and 6,498; the same method at `744cbb43` gives the previous fixture byte for byte). A test checks 2FA both ways.
+- `examples/editors/README.md`: What gets skipped says 2FA is a term from the next release.
+
 ### Docs (oss-0100; no library change, no release)
 - **`examples/editors/README.md` leads with the Sulci Cache extension** (`sulci-labs.sulci-cache` 0.1.0, from
   sulci-devtools), walked end to end on 2026-12-16 in VS Code, Grok Build and Devin Desktop with sulci 1.14.0:
