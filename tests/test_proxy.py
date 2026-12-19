@@ -248,6 +248,7 @@ def test_streaming_bypasses_the_cache_entirely(cache):
     streaming = dict(OPENAI_BODY, stream=True)
     r1 = c.post("/v1/chat/completions", json=streaming)
     assert r1.headers["x-sulci-cache"] == "bypass"
+    assert r1.headers["x-sulci-reason"] == "stream"   # oss-0104 (F1)
     c.post("/v1/chat/completions", json=streaming)
     assert len(up.calls) == 2  # never served from cache
 

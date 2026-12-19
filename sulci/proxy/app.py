@@ -439,8 +439,10 @@ def build_app(
             if k.lower() not in _STRIP_REQUEST_HEADERS and not k.lower().startswith(_STRIP_REQUEST_PREFIX)
         }
 
-    async def _passthrough(request: Request, upstream: str, path: str, raw: bytes):
-        """Forward verbatim. Used for streaming and uncacheable shapes."""
+    async def _passthrough(request: Request, upstream: str, path: str, raw: bytes, reason: str):
+        """Forward verbatim. Used for streaming and uncacheable shapes. oss-0104: ``reason`` goes out as
+        ``x-sulci-reason`` beside ``x-sulci-cache: bypass`` (``stream``, or ``unreadable`` for a body that is not a JSON
+        object), as every other bypass says why (1.10.0); the feed records it from the header."""
         req = app.state.client.build_request(
             request.method,
             upstream,
@@ -455,6 +457,7 @@ def build_app(
             if k.lower() not in _STRIP_RESPONSE_HEADERS
         }
         headers["x-sulci-cache"] = "bypass"
+        headers["x-sulci-reason"] = reason
         return StreamingResponse(
             resp.aiter_raw(),
             status_code=resp.status_code,
@@ -541,7 +544,8 @@ def build_app(
             # 1.5.0 (oss-0070): an observed proxy counts the call it never looked up.
             if observing:
                 sulci_cache._observe_note("stream" if isinstance(body, dict) else "unreadable_body")
-            return await _passthrough(request, upstream, path, raw)
+            return await _passthrough(request, upstream, path, raw,
+                                      "stream" if isinstance(body, dict) else "unreadable")
 
         tenant, session = _scope(request, body)
         model = str(body.get("model") or "")
