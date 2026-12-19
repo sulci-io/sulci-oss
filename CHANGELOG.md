@@ -8,7 +8,26 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+- **sulci-proxy learns from streamed answers (oss-0105, M3 step A).** A request with `"stream": true` was forwarded
+  without a lookup and never stored, so a chat UI that streams (most do) got nothing from the proxy. Now it is read by
+  the rules as the same request unstreamed and looked up in the same scope; it is forwarded as it arrives, unchanged
+  and unbuffered, and `sulci.proxy.streams.StreamReader` reads the same bytes beside it. When the stream ends with the
+  provider's end marker, the assembled answer is stored with the checks a non-streamed answer gets (finish, refusal,
+  identifiers, personal details, follow-ups), so the same question asked without streaming is then a hit. A stream
+  cut off, broken off before its end, unreadable, or over 64 KB of text is not stored (`stream_incomplete`,
+  `stream_too_long`, `stream_unreadable`). A stream is still never answered from the cache: one the cache could answer
+  goes to the model (`bypass`, `stream`); serving hits as streams is step B. A stream the cache may not answer (tools,
+  a follow-up, …) goes through unchanged with that request's label and reason. Observe mode gives streams a verdict
+  (`would-hit` / `would-miss`) instead of counting them as skipped. `/calls` records a stream when it ends: its `ms` is
+  the time to the last byte and its label is the store's outcome. Tested against real streams recorded from OpenAI,
+  Anthropic and Gemini (`tests/fixtures/streams/`). A tool-call reply's `miss-uncacheable` now carries
+  `x-sulci-reason: finish_tool_calls`.
+
 ### Fixed
+- **sulci-proxy forwards a stream readable (oss-0105).** The proxy strips `Content-Encoding` from the response it
+  forwards, but forwarded the stream's raw bytes: had the upstream compressed it, the caller would have received
+  compressed bytes it could not read. Streams are now forwarded decoded.
 - **sulci-proxy: a streamed call says why it skipped the cache (oss-0104).** A request with `"stream": true`, or one
   whose body isn't a JSON object, was answered `x-sulci-cache: bypass` with no `x-sulci-reason`, although the README
   says every bypass carries one (1.10.0). It now carries `x-sulci-reason: stream` or `unreadable`, and the `/calls`

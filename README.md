@@ -312,8 +312,8 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
   assistant or tool message before the last question) is answered upstream and not stored (`miss-followup`,
   `not_first_turn`), and so is one whose question leans on what came before ("How do I fix it?", `followup_words`).
 - **Never cached** (`bypass`): questions about one person's record or about right now ("Where is my order?", "status
-  of", "today"), anything carrying an email address, phone or card number (the system prompt included), streams, and
-  requests that offer tools.
+  of", "today"), anything carrying an email address, phone or card number (the system prompt included), and
+  requests that offer tools. A stream is looked up and learned from, but not answered from the cache (see below).
 - **Part of the key:** the system prompt and answer-shaping settings (`response_format`, `stop`, …; not `temperature`,
   `top_p`, `seed` or `max_tokens`), besides the model. A request with neither keeps the key it had in 1.9.0.
 - **Never stored** (`miss-uncacheable`): refusals, an answer naming other identifiers than the question (an E42 answer
@@ -336,8 +336,8 @@ the managed gateway decides and the label stays `miss`). Send
 On `--backend sulci` (1.0.1) the tenant header is refused with 400 — the Sulci account behind the API key is the only partition there —
 and `x-sulci-cache` reads `refused`.
 On `--backend sulci` (1.3.0) each stored reply carries the upstream response's own token counts, so your dashboard's
-Tokens Saved fills in with no code change. Streams (`bypass`) and tool-call replies (`miss-uncacheable`) are not
-stored and carry none; local backends are sent none. A hit's reply still reports zero tokens, because nothing was
+Tokens Saved fills in with no code change. Tool-call replies (`miss-uncacheable`) are not stored and carry none; a
+stored stream carries the counts it reported (OpenAI reports them only with `stream_options.include_usage`); local backends are sent none. A hit's reply still reports zero tokens, because nothing was
 consumed upstream.
 
 ⚠️ **A cache hit is not authenticated.** Your `Authorization` header is
@@ -352,8 +352,14 @@ anything but localhost.
 path, shared with anything else that omits `db_path`. Pointing the proxy at it
 means unrelated entries can satisfy a lookup.
 
-**Not cached, by design:** streaming requests (`"stream": true`) pass through
-untouched; tool-call responses are never stored, because their arguments are
+**Streams (1.16.0).** A streamed request (`"stream": true`) is looked up like any other and forwarded as it
+arrives, unchanged. The proxy reads the stream beside it and, when it ends cleanly, stores the assembled answer under
+the same rules, so the same question asked without streaming is then a hit. A stream is not answered from the cache
+yet: one the cache could answer goes to the model (`bypass`, `x-sulci-reason: stream`). A stream that is cut off,
+broken off before its end, or over 64 KB of text is not stored (`stream_incomplete`, `stream_too_long`). Its labels are
+in `/calls` once it ends.
+
+**Not cached, by design:** tool-call responses are never stored, because their arguments are
 state-dependent and a stale one sends an agent to the wrong file. Since 1.12.0 an
 answer the model did not finish (cut off by `max_tokens`, stopped by a content
 filter, any ending but `stop` / `end_turn` / `stop_sequence`, or none reported) is

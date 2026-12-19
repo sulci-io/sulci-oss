@@ -106,13 +106,23 @@ def test_a_miss_then_a_hit(make):
     assert isinstance(hit["ms"], int) and hit["at"].endswith("Z")
 
 
-def test_a_stream_is_a_bypass(make):
+def test_a_stream_is_looked_up_and_recorded_when_it_ends(make):
+    """oss-0105 (M3 step A): a cacheable stream is a miss, recorded once, when it ends."""
     client, _ = make()
     r = client.post("/v1/chat/completions", json=_body(stream=True))
     rec = _last(client)
-    assert (rec["cache"], rec["status"]) == (r.headers["x-sulci-cache"], 200) == ("bypass", 200)
-    # oss-0104 (F1): a stream says why, in the header and in the feed, as every other bypass does (1.10.0).
-    assert r.headers.get("x-sulci-reason") == rec["reason"] == "stream"
+    assert (rec["cache"], rec["status"]) == (r.headers["x-sulci-cache"], 200) == ("miss", 200)
+    assert _calls(client)["next"] == 1
+
+
+def test_a_stream_the_cache_may_not_answer_is_a_bypass_with_its_reason(make):
+    """oss-0104 (F1) and oss-0105: a stream that offers tools goes through unchanged, and says why."""
+    client, _ = make()
+    tools = [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
+    r = client.post("/v1/chat/completions", json=_body(stream=True, tools=tools))
+    rec = _last(client)
+    assert r.headers["x-sulci-cache"] == rec["cache"] == "bypass"
+    assert r.headers.get("x-sulci-reason") == rec["reason"] == "tools"
 
 
 def test_a_body_that_is_not_a_json_object_is_a_bypass_with_reason_unreadable(make):

@@ -1,0 +1,3 @@
+# oss-0105: recorded provider streams are byte-exact data. Never convert their line endings (Windows checkouts
+# with core.autocrlf turned "\n\n" event ends into "\r\n\r\n", 2026-12-18 CI).
+*.sse -text

@@ -4,8 +4,8 @@
 tests/test_proxy_observe.py — ``sulci-proxy --observe`` (oss-0070, 1.5.0).
 
 An observed proxy forwards EVERY call upstream and returns the upstream answer; ``x-sulci-observe`` says what the
-cache would have done; the upstream's token counts are recorded (what a hit would have saved); a stream, which is
-never looked up, is counted as skipped. Refused with the managed backend, as the Cache is.
+cache would have done; the upstream's token counts are recorded (what a hit would have saved); a stream is looked up
+like any call (1.16.0, oss-0105) and gets a verdict too. Refused with the managed backend, as the Cache is.
 """
 from __future__ import annotations
 
@@ -88,11 +88,14 @@ def test_the_upstream_token_counts_are_recorded(setup):
     assert _rows(path, "SELECT count(*) FROM observe_pairs")[0][0] == 1
 
 
-def test_a_stream_is_counted_as_skipped(setup):
+def test_a_stream_is_observed_like_any_call(setup):
+    """oss-0105 (1.16.0, M3 step A): a stream is looked up, so observe mode says what the cache would have done (it
+    counted every stream as skipped before)."""
     client, up, path = setup
     r = client.post("/v1/chat/completions", json=dict(BODY, stream=True))
     assert r.status_code == 200 and up.calls == 1
-    assert _rows(path, "SELECT label, reason FROM observe_events") == [("skipped", "stream")]
+    assert r.headers["x-sulci-observe"] == "would-miss"
+    assert _rows(path, "SELECT label, reason FROM observe_events") == [("would_miss", None)]
 
 
 def test_refused_with_the_managed_backend():

@@ -1,0 +1,12 @@
+data: {"choices":[{"delta":{"content":"A semantic cache stores","role":"assistant"},"index":0}],"created":1797647332,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"content":" the results of previous queries based on their underlying meaning rather than their exact wording.","role":"assistant"},"index":0}],"created":1797647332,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"content":" This allows a system to instantly return saved answers for newly phrased questions that ask the same thing, saving both time and computing","role":"assistant"},"index":0}],"created":1797647332,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"content":" resources.","role":"assistant"},"index":0}],"created":1797647332,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"extra_content":{"google":{"thought_signature":"EqMBCqABAVjVB3vWVlkrqsVxQzlWXJWPW+bXkz5QDa95U1qRu/NWOHrw8ppsVeGGVqnVlFfDlGroUqpk95vhFKkj+P3zy9pTv7tX+lzPeMLcFKNobxNTooGjy+pJkCuaAu7Y0n0XVOYHAN07IJEXLZuJJk1RSUmCyCRL1/nJzF1F8xGPvS4i8PXMn2cCN8BkHsXav0p1pxrQjOQK3i6o086Vx1Pz2w=="}},"role":"assistant"},"finish_reason":"stop","index":0}],"created":1797647332,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: [DONE]
+

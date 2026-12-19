@@ -23,11 +23,14 @@ Install:
 
 DESIGN DECISIONS, so they are not re-litigated
 ──────────────────────────────────────────────
-1. **Streaming passes through UNCACHED.** Same call as
-   ``SulciCacheLLM.stream_*`` in the LlamaIndex adapter. Reassembling SSE
-   into a cacheable body, then re-emitting it as fake chunks, changes
-   observable timing and token accounting. Requests with ``"stream": true``
-   are forwarded verbatim and never stored.
+1. **Streams are learned from, not yet answered (1.16.0, oss-0105, M3 step A).** A request with
+   ``"stream": true`` is read by the rules as the same request unstreamed and looked up in the same scope. It is
+   forwarded as it arrives, unchanged and unbuffered, and ``sulci.proxy.streams.StreamReader`` reads the same bytes
+   beside it. Only when the stream ends with the provider's end marker is the assembled answer stored, with the checks
+   a non-streamed answer gets; one cut off, broken off or over 64 KB of text is not (``stream_incomplete``,
+   ``stream_too_long``, ``stream_unreadable``). The same question asked without streaming is then a hit. A stream
+   itself is never answered from the cache yet: one the cache could answer goes to the model (``bypass``,
+   ``stream``); serving hits as streams is step B (1.17.0). Before 1.16.0 every stream passed through uncached.
 2. **Only the last user turn is embedded**, with prior turns supplied as
    session context — that is what ``context_window`` is for. Embedding the
    whole flattened transcript would make every turn a unique key and defeat
@@ -54,8 +57,8 @@ DESIGN DECISIONS, so they are not re-litigated
 5. **Token counts on the managed backend (1.3.0, oss-0053).** On ``--backend sulci`` a stored reply carries the
    upstream response's own ``usage`` (OpenAI ``prompt_tokens`` / ``completion_tokens``, Anthropic ``input_tokens``
    plus prompt-cache counts / ``output_tokens``), so every later hit on it is credited to the dashboard's Tokens
-   Saved — the whole call's counts, because a hit avoids the whole call. Streams pass through uncached and carry
-   none (decision 1); tool-call replies are never stored (decision 3); a reply with more than one choice (``n`` > 1)
+   Saved — the whole call's counts, because a hit avoids the whole call. A finished stream that is stored carries
+   the counts the stream reported, if any (decision 1); tool-call replies are never stored (decision 3); a reply with more than one choice (``n`` > 1)
    is stored without counts — one choice is cached, so the call's counts would over-credit every hit; a reply whose
    ``usage`` cannot be read is stored without counts. Local backends are sent none: they store no counts (self-hosted Tokens Saved would be a
    telemetry change — sulci-platform #822).
@@ -67,7 +70,7 @@ DESIGN DECISIONS, so they are not re-litigated
 7. **Observe mode (1.5.0, oss-0070): ``--observe``.** Every call goes upstream and the upstream answer is returned;
    the Cache records what it would have served (``sulci.observe``) and ``x-sulci-observe`` says so: ``would-hit``,
    ``would-miss`` or ``would-refuse``. The upstream's token counts are recorded with it (what a hit would have
-   saved), on a local backend too. A stream is never looked up and is counted as skipped. Refused with
+   saved), on a local backend too. A stream is looked up like any call (1.16.0), so it gets a verdict too. Refused with
    ``--backend sulci``: there the key's Observe mode in the dashboard does it.
 
 8. **The hosted chat route's rules (1.10.0, oss-0086).** ``sulci.chat_rules`` decides, per request, whether the cache
@@ -75,8 +78,8 @@ DESIGN DECISIONS, so they are not re-litigated
    a conversation's first question is looked up or stored: before 1.10.0 a request carrying earlier turns was keyed
    on its last user message alone, so a chat app that only set a base URL could be served another conversation's
    follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
-   Follow-up words, questions about one record or right now, personal details anywhere in the request, streams and
-   requests offering tools never touch the cache; refusals, answers naming other identifiers and answers carrying
+   Follow-up words, questions about one record or right now, personal details anywhere in the request, and requests
+   offering tools never touch the cache, and a stream is never answered from it (decision 1); refusals, answers naming other identifiers and answers carrying
    personal details are never stored; a hit naming other identifiers is turned away. The system prompt and the
    answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
    ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
@@ -98,8 +101,8 @@ DESIGN DECISIONS, so they are not re-litigated
    ``?since=<seq>`` returns only newer calls and ``?limit=`` caps them. **No request or response text, and no tenant,
    user or session id**: whether the call carried each header is a boolean. Kept in memory only, so a restart empties
    it (``seq`` starts again at 1). ``/stats`` gains ``"calls"``: totals by label and by reason since the proxy started.
-   It is read like ``/stats``, with no authentication (decision 4): it holds less than the cache it sits beside. For a
-   stream, ``ms`` is the time to the response headers, not to the stream's end.
+   It is read like ``/stats``, with no authentication (decision 4): it holds less than the cache it sits beside. A stream
+   is recorded when it ends (1.16.0), so its ``ms`` is the time to its last byte and its label is the store's outcome.
 
 11. **Any OpenAI-compatible provider (oss-0095): ``--openai-base-url``.** It takes exactly what an OpenAI SDK's
    ``base_url`` takes, and a miss on ``/v1/chat/completions`` is forwarded to ``<base>/chat/completions``. So a
@@ -143,6 +146,7 @@ from sulci import Cache
 from sulci import chat_rules
 from sulci._usage import accepts_usage, checked_usage
 from sulci.sessions.errors import SulciSessionError
+from sulci.proxy.streams import StreamReader
 
 __all__ = ["build_app", "extract_prompt", "is_cacheable_response"]
 
@@ -439,7 +443,8 @@ def build_app(
             if k.lower() not in _STRIP_REQUEST_HEADERS and not k.lower().startswith(_STRIP_REQUEST_PREFIX)
         }
 
-    async def _passthrough(request: Request, upstream: str, path: str, raw: bytes, reason: str):
+    async def _passthrough(request: Request, upstream: str, path: str, raw: bytes, reason: str,
+                           label: str = "bypass", extra: Optional[dict] = None):
         """Forward verbatim. Used for streaming and uncacheable shapes. oss-0104: ``reason`` goes out as
         ``x-sulci-reason`` beside ``x-sulci-cache: bypass`` (``stream``, or ``unreadable`` for a body that is not a JSON
         object), as every other bypass says why (1.10.0); the feed records it from the header."""
@@ -456,20 +461,82 @@ def build_app(
             for k, v in resp.headers.items()
             if k.lower() not in _STRIP_RESPONSE_HEADERS
         }
-        headers["x-sulci-cache"] = "bypass"
+        headers["x-sulci-cache"] = label
         headers["x-sulci-reason"] = reason
+        headers.update(extra or {})
+        # oss-0105: decoded bytes. Content-Encoding is stripped above (and the forwarded request carries httpx's own
+        # Accept-Encoding), so forwarding aiter_raw() would hand the caller compressed bytes it can't read.
         return StreamingResponse(
-            resp.aiter_raw(),
+            resp.aiter_bytes(),
             status_code=resp.status_code,
             headers=headers,
             background=None,
         )
 
+    async def _tee(request: Request, upstream: str, raw: bytes, api: str, observed, guard_reason, store,
+                   path: str = "") -> Response:
+        """oss-0105 (1.16.0, M3 step A): a cacheable streamed miss. Every chunk reaches the caller as it arrives,
+        unchanged and unbuffered (decoded: Content-Encoding is stripped, as in _passthrough); a StreamReader reads the
+        same chunks beside it. When the stream has ended, and only if it ended with the provider's end marker while
+        the caller was still there, the assembled answer goes to STORE with the checks a non-streamed answer gets. The
+        headers go out first, so they say what was known then (``miss``, an observe verdict); the store's outcome
+        (``miss-uncacheable`` with its reason, a follow-up label) reaches the feed and /stats, which record a stream
+        when it ends: its ``ms`` is the time to the last byte."""
+        req = app.state.client.build_request(
+            "POST", upstream, content=raw, headers=_fwd_headers(request), params=dict(request.query_params))
+        try:
+            resp = await app.state.client.send(req, stream=True)
+        except Exception as exc:
+            logger.error("upstream request failed: %s", exc)
+            return JSONResponse(
+                {"error": {"message": f"upstream request failed: {exc}", "type": "sulci_proxy_error"}},
+                status_code=502, headers={"x-sulci-cache": "error"})
+        headers = {k: v for k, v in resp.headers.items() if k.lower() not in _STRIP_RESPONSE_HEADERS}
+        headers["x-sulci-cache"] = "miss"
+        if guard_reason:
+            headers["x-sulci-reason"] = guard_reason
+        if observed:
+            headers["x-sulci-observe"] = observed.replace("_", "-")
+        reader = StreamReader(api) if resp.status_code == 200 else None
+        started = getattr(request.state, "sulci_started", None) or time.monotonic()
+
+        async def forward():
+            clean = False
+            try:
+                async for chunk in resp.aiter_bytes():
+                    if reader is not None:
+                        reader.feed(chunk)
+                    yield chunk
+                clean = True
+            finally:
+                await resp.aclose()
+                final = dict(headers)
+                if reader is not None:
+                    why_not = reader.why_not(clean)
+                    if why_not:
+                        final["x-sulci-cache"] = "miss-uncacheable"
+                        final["x-sulci-reason"] = why_not
+                    else:
+                        try:
+                            store(reader.payload(), final)
+                        except Exception as exc:  # pragma: no cover - a store must never break a call
+                            logger.warning("sulci store failed: %s", exc)
+                if feed is not None:
+                    try:
+                        feed.add(_record_of(request, path, final, resp.status_code, started))
+                    except Exception as exc:  # pragma: no cover - the feed must never break a call
+                        logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
+
+        response = StreamingResponse(forward(), status_code=resp.status_code, headers=headers)
+        response.sulci_records_itself = True
+        return response
+
     async def _handle(request: Request, path: str, upstream: str, envelope, text_of) -> Response:
         """oss-0092: every call goes through here, so the feed records exactly what the caller was answered."""
         started = time.monotonic()
+        request.state.sulci_started = started
         response = await _handle_call(request, path, upstream, envelope, text_of)
-        if feed is not None:
+        if feed is not None and not getattr(response, "sulci_records_itself", False):
             try:
                 feed.add(_record(request, path, response, started))
             except Exception as exc:  # pragma: no cover - the feed must never break a call
@@ -477,7 +544,9 @@ def build_app(
         return response
 
     def _record(request: Request, path: str, response: Response, started: float) -> dict:
-        h = response.headers
+        return _record_of(request, path, response.headers, response.status_code, started)
+
+    def _record_of(request: Request, path: str, h, status: int, started: float) -> dict:
         model = None
         try:
             body = json.loads(request._body) if getattr(request, "_body", b"") else {}
@@ -500,7 +569,7 @@ def build_app(
             "reason": h.get("x-sulci-reason"),
             "observe": h.get("x-sulci-observe"),
             "similarity": similarity,
-            "status": response.status_code,
+            "status": status,
             "ms": round((time.monotonic() - started) * 1000),
             "scoped": {k: bool((request.headers.get(f"x-sulci-{k}-id") or "").strip())
                        for k in ("session", "user", "tenant")},
@@ -540,18 +609,24 @@ def build_app(
                                   "code": "sulci_user_unsupported"}})
             return JSONResponse(payload, status_code=400, headers={"x-sulci-cache": "refused"})
 
-        if not isinstance(body, dict) or body.get("stream"):
+        if not isinstance(body, dict):
             # 1.5.0 (oss-0070): an observed proxy counts the call it never looked up.
             if observing:
-                sulci_cache._observe_note("stream" if isinstance(body, dict) else "unreadable_body")
-            return await _passthrough(request, upstream, path, raw,
-                                      "stream" if isinstance(body, dict) else "unreadable")
+                sulci_cache._observe_note("unreadable_body")
+            return await _passthrough(request, upstream, path, raw, "unreadable")
+
+        api = "anthropic" if path.endswith("/messages") else "openai"
+        # oss-0105 (1.16.0, M3 step A, design decision 1): a streamed request is read by the rules as the same request
+        # unstreamed, so it is looked up in the same scope, and its finished answer can be stored. "stream" and
+        # "stream_options" only say how the answer travels. A stream is still never answered from the cache (step B).
+        streaming = bool(body.get("stream"))
+        rules_body = {k: v for k, v in body.items() if k not in ("stream", "stream_options")} if streaming else body
 
         tenant, session = _scope(request, body)
         model = str(body.get("model") or "")
         # oss-0086: the hosted chat route's rules (sulci.chat_rules). A request the cache may not answer is forwarded
         # and nothing is stored; x-sulci-cache says which kind and x-sulci-reason why.
-        shaped = chat_rules.request_shape(body, "anthropic" if path.endswith("/messages") else "openai")
+        shaped = chat_rules.request_shape(rules_body, api)
         decision = chat_rules.classify(shaped, standalone=_standalone(request), in_session=bool(session))
         fp = chat_rules.scope_fingerprint(shaped)
         if decision.cacheable and fp:
@@ -566,6 +641,11 @@ def build_app(
         if skip and observing:
             sulci_cache._observe_note(decision.reason or "uncacheable")
         guard_reason = None
+        observed = None
+        if skip and streaming:
+            # oss-0105: a stream the cache may not answer goes through unchanged, labelled as the same request
+            # unstreamed would be (bypass with tools, miss-followup, …), with its reason.
+            return await _passthrough(request, upstream, path, raw, skip[1], label=skip[0])
 
         if prompt:
             try:
@@ -586,6 +666,10 @@ def build_app(
             observed = sulci_cache._observe_label() if observing else None
             if observed in ("would_hit", "would_refuse"):
                 request.state.sulci_similarity = similarity   # oss-0092: the feed's similarity for a verdict
+            if hit is not None and streaming:
+                # oss-0105 (M3 step A): the cache holds an answer, but a stream is not answered from it until step B
+                # (1.17.0). The model answers, unchanged, and nothing is stored: the answer is already cached.
+                return await _passthrough(request, upstream, path, raw, "stream")
             if hit is not None:
                 return JSONResponse(
                     envelope(hit, model),
@@ -596,43 +680,10 @@ def build_app(
                     },
                 )
 
-        # Miss — forward and buffer.
-        try:
-            resp = await app.state.client.request(
-                "POST",
-                upstream,
-                content=raw,
-                headers=_fwd_headers(request),
-                params=dict(request.query_params),
-            )
-        except Exception as exc:
-            logger.error("upstream request failed: %s", exc)
-            return JSONResponse(
-                {"error": {"message": f"upstream request failed: {exc}",
-                           "type": "sulci_proxy_error"}},
-                status_code=502,
-                headers={"x-sulci-cache": "error"},
-            )
-
-        headers = {
-            k: v
-            for k, v in resp.headers.items()
-            if k.lower() not in _STRIP_RESPONSE_HEADERS
-        }
-        headers["x-sulci-cache"] = "miss"
-        if skip:
-            headers["x-sulci-cache"] = skip[0]
-            headers["x-sulci-reason"] = skip[1]
-        elif guard_reason:
-            headers["x-sulci-reason"] = guard_reason
-        if prompt and observed:
-            headers["x-sulci-observe"] = observed.replace("_", "-")   # 1.5.0: would-hit / would-miss / would-refuse
-
-        if resp.status_code == 200 and prompt:
-            try:
-                payload = resp.json()
-            except Exception:
-                payload = None
+        def _store(payload, headers) -> None:
+            """The store decision for an answer the model gave (oss-0105: a non-streamed reply, or a finished stream's
+            assembled one): only a finished, non-refusing answer that names the question's identifiers and carries no
+            personal details is stored, and HEADERS say what happened."""
             if isinstance(payload, dict) and is_cacheable_response(payload):
                 text = text_of(payload)
                 # oss-0086: never store a refusal, an answer naming other identifiers than the question, or one that
@@ -694,6 +745,55 @@ def build_app(
                         logger.warning("sulci store failed: %s", exc)
             elif isinstance(payload, dict):
                 headers["x-sulci-cache"] = "miss-uncacheable"
+                # oss-0105: a tool call says why, as the finish check names it (finish_tool_calls).
+                why = chat_rules.finish_blocks(
+                    chat_rules.finish_of(payload, "anthropic" if path.endswith("/messages") else "openai"))
+                if why:
+                    headers["x-sulci-reason"] = why
+
+        if streaming:
+            # oss-0105 (M3 step A): forwarded as it arrives, unchanged; the answer is assembled beside it and, if the
+            # stream ends cleanly, goes to _store. The feed records the call when the stream ends.
+            return await _tee(request, upstream, raw, api, observed, guard_reason, _store, path)
+
+        # Miss — forward and buffer.
+        try:
+            resp = await app.state.client.request(
+                "POST",
+                upstream,
+                content=raw,
+                headers=_fwd_headers(request),
+                params=dict(request.query_params),
+            )
+        except Exception as exc:
+            logger.error("upstream request failed: %s", exc)
+            return JSONResponse(
+                {"error": {"message": f"upstream request failed: {exc}",
+                           "type": "sulci_proxy_error"}},
+                status_code=502,
+                headers={"x-sulci-cache": "error"},
+            )
+
+        headers = {
+            k: v
+            for k, v in resp.headers.items()
+            if k.lower() not in _STRIP_RESPONSE_HEADERS
+        }
+        headers["x-sulci-cache"] = "miss"
+        if skip:
+            headers["x-sulci-cache"] = skip[0]
+            headers["x-sulci-reason"] = skip[1]
+        elif guard_reason:
+            headers["x-sulci-reason"] = guard_reason
+        if prompt and observed:
+            headers["x-sulci-observe"] = observed.replace("_", "-")   # 1.5.0: would-hit / would-miss / would-refuse
+
+        if resp.status_code == 200 and prompt:
+            try:
+                payload = resp.json()
+            except Exception:
+                payload = None
+            _store(payload, headers)
 
         return Response(
             content=resp.content,

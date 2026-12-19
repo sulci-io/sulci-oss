@@ -93,7 +93,7 @@ def test_the_cache_works_the_same_behind_a_base_url(make):
 def test_a_stream_passes_through_to_the_base_url(make):
     client, up = make(openai_base_url=GEMINI)
     r = client.post("/v1/chat/completions", json=dict(BODY, stream=True))
-    assert r.headers["x-sulci-cache"] == "bypass"
+    assert r.headers["x-sulci-cache"] == "miss"     # oss-0105: a stream is looked up, and forwarded as it arrives
     assert up.urls == ["https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"]
 
 
