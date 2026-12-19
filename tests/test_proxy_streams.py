@@ -22,13 +22,14 @@ import pytest
 
 from sulci import Cache
 from sulci import chat_rules
-from sulci.proxy.streams import STREAM_TEXT_CAP, StreamReader
 
+# Before any sulci.proxy import: the package needs FastAPI, which the Python 3.9 release gate does not install.
 pytest.importorskip("fastapi", reason='pip install "sulci[proxy]"')
 import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from sulci.proxy.app import build_app  # noqa: E402
+from sulci.proxy.streams import STREAM_TEXT_CAP, StreamReader  # noqa: E402
 
 STREAMS = Path(__file__).parent / "fixtures" / "streams"
 QUESTION = "In two short sentences, what is a semantic cache?"
@@ -62,6 +63,13 @@ EXPECTED = {
 
 def test_every_recording_has_an_expectation():
     assert sorted(p.stem for p in STREAMS.glob("*.sse")) == sorted(EXPECTED)
+
+
+def test_the_recordings_are_byte_exact_on_every_checkout():
+    """tests/fixtures/streams/.gitattributes keeps them -text: a Windows checkout must not turn "\\n\\n" into
+    "\\r\\n\\r\\n" (CI, 2026-12-18)."""
+    for path in STREAMS.glob("*.sse"):
+        assert b"\r" not in path.read_bytes(), path.name
 
 
 @pytest.mark.parametrize("name", sorted(EXPECTED))
