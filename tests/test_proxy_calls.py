@@ -54,7 +54,8 @@ class Upstream:
     def handler(self, request):
         if self.mode == "boom":
             raise httpx.ConnectError("upstream down")
-        if b'"stream": true' in request.content or b'"stream":true' in request.content:
+        if (b'"stream": true' in request.content or b'"stream":true' in request.content
+                or request.content.lstrip().startswith(b"[")):   # oss-0104: a forwarded body is read as a stream
             async def body():
                 yield b"data: [DONE]\n\n"
             return httpx.Response(200, stream=_AsyncStream(body()), headers={"content-type": "text/event-stream"})
@@ -110,6 +111,18 @@ def test_a_stream_is_a_bypass(make):
     r = client.post("/v1/chat/completions", json=_body(stream=True))
     rec = _last(client)
     assert (rec["cache"], rec["status"]) == (r.headers["x-sulci-cache"], 200) == ("bypass", 200)
+    # oss-0104 (F1): a stream says why, in the header and in the feed, as every other bypass does (1.10.0).
+    assert r.headers.get("x-sulci-reason") == rec["reason"] == "stream"
+
+
+def test_a_body_that_is_not_a_json_object_is_a_bypass_with_reason_unreadable(make):
+    """oss-0104: a body the proxy can't read as a request (here a JSON list) is forwarded unchanged and says why."""
+    client, _ = make()
+    r = client.post("/v1/chat/completions", content=b'["not", "a", "request"]',
+                    headers={"content-type": "application/json"})
+    rec = _last(client)
+    assert r.headers["x-sulci-cache"] == rec["cache"] == "bypass"
+    assert r.headers.get("x-sulci-reason") == rec["reason"] == "unreadable"
 
 
 def test_a_skip_carries_its_reason(make):

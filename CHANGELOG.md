@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+- **sulci-proxy: a streamed call says why it skipped the cache (oss-0104).** A request with `"stream": true`, or one
+  whose body isn't a JSON object, was answered `x-sulci-cache: bypass` with no `x-sulci-reason`, although the README
+  says every bypass carries one (1.10.0). It now carries `x-sulci-reason: stream` or `unreadable`, and the `/calls`
+  record has the same reason instead of `null`. The Sulci Cache extension already words both. Streams are still
+  forwarded unchanged and never stored; learning from them is M3's next step.
+
 ## [1.15.0] — 2026-12-17 — `2FA` is not an identifier
 
 A minor release. The identifier guard reads `2FA` as a term, not a code, as Sulci Cloud's hosted route does since
