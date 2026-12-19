@@ -8,7 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Changed
+## [1.16.0] — 2026-12-19 — sulci-proxy learns from streamed answers
+
+A minor release, for `sulci-proxy` only. A streamed request is looked up like any other and forwarded as it arrives,
+unchanged; when the stream ends cleanly, the assembled answer is stored under the rules a non-streamed answer gets, so
+the same question asked without streaming is then a hit. A stream is not answered from the cache yet (that is the next
+step). Every bypass of a stream now carries its reason, and a stream is forwarded decoded. The library's API is
+unchanged. oss-0104 and oss-0105; the release is oss-0106.
+
+### Changed (oss-0105)
 - **sulci-proxy learns from streamed answers (oss-0105, M3 step A).** A request with `"stream": true` was forwarded
   without a lookup and never stored, so a chat UI that streams (most do) got nothing from the proxy. Now it is read by
   the rules as the same request unstreamed and looked up in the same scope; it is forwarded as it arrives, unchanged
@@ -24,7 +32,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   Anthropic and Gemini (`tests/fixtures/streams/`). A tool-call reply's `miss-uncacheable` now carries
   `x-sulci-reason: finish_tool_calls`.
 
-### Fixed
+### Fixed (oss-0104, oss-0105)
 - **sulci-proxy forwards a stream readable (oss-0105).** The proxy strips `Content-Encoding` from the response it
   forwards, but forwarded the stream's raw bytes: had the upstream compressed it, the caller would have received
   compressed bytes it could not read. Streams are now forwarded decoded.
@@ -32,7 +40,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
   whose body isn't a JSON object, was answered `x-sulci-cache: bypass` with no `x-sulci-reason`, although the README
   says every bypass carries one (1.10.0). It now carries `x-sulci-reason: stream` or `unreadable`, and the `/calls`
   record has the same reason instead of `null`. The Sulci Cache extension already words both. Streams are still
-  forwarded unchanged and never stored; learning from them is M3's next step.
+  forwarded unchanged; from this release they are also learned from (oss-0105, above).
 
 ## [1.15.0] — 2026-12-17 — `2FA` is not an identifier
 

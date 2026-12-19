@@ -1,5 +1,12 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-19 against `sulci` **1.16.0** — `check_api_surface.py --show`, its output diffed against the
+same command at oss main `799a487` (1.15.0 with oss-0104 and oss-0105; each tree read by AST from its own source):
+only the version banner differs, 93 lines. 1.16.0 changes what `sulci-proxy` does with a streamed request (looked up,
+forwarded as it arrives, and stored when it ends cleanly; new module `sulci.proxy.streams`) and the reasons it gives;
+no measured name, signature or default changes. A change in which answers are stored, hence a minor release. The
+1.15.0 measurement follows.
+
 **Measured:** 2026-12-17 against `sulci` **1.15.0** — `check_api_surface.py --show`, its output diffed against the
 same command at oss-0102's tree `bcddb173` (1.14.0 with oss-0099 to oss-0102; each tree read by AST from its own
 source): only the version banner differs, 93 lines. 1.15.0 changes what the identifier guard reads (`2FA` is a term,
