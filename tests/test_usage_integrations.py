@@ -128,7 +128,35 @@ def test_proxy_stream_passes_through_and_stores_nothing():
     c = TestClient(build_app(cache, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
                              share_across_models=True))
     r = c.post("/v1/chat/completions", json=dict(OPENAI_BODY, stream=True))
-    assert r.headers["x-sulci-cache"] == "bypass" and _sets(sent) == []
+    # oss-0105 (1.16.0): a stream is looked up (a miss here) and forwarded; one with no answer text stores nothing.
+    assert r.headers["x-sulci-cache"] == "miss" and _sets(sent) == []
+
+
+def test_proxy_finished_stream_is_stored_with_the_counts_it_reported():
+    """oss-0105: on the managed backend a finished stream's answer is stored with the usage the stream reported
+    (OpenAI sends it only with stream_options.include_usage), as a non-streamed reply's is."""
+    pytest.importorskip("fastapi")
+    from pathlib import Path
+    import httpx
+    from fastapi.testclient import TestClient
+    from sulci.proxy.app import build_app
+    cache, sent = _managed()
+    data = (Path(__file__).parent / "fixtures" / "streams" / "openai-usage.sse").read_bytes()
+
+    class _Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield data
+
+    def handler(request):
+        return httpx.Response(200, stream=_Stream(), headers={"content-type": "text/event-stream"})
+    c = TestClient(build_app(cache, client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                             share_across_models=True))
+    body = dict(OPENAI_BODY, stream=True, stream_options={"include_usage": True})
+    r = c.post("/v1/chat/completions", json=body)
+    assert r.headers["x-sulci-cache"] == "miss" and r.content == data
+    sets = _sets(sent)
+    assert len(sets) == 1 and "semantic cache" in sets[0]["response"].lower()
+    assert sets[0]["usage"] == {"input_tokens": 18, "output_tokens": 52}     # the recording's own counts
 
 
 def test_proxy_tool_call_reply_is_not_stored_so_carries_no_counts():

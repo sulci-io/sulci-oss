@@ -121,8 +121,8 @@ described in the recipe below. **⚡** switches the proxy to serving from the ca
   real traffic.
 - **Removing it.** In Grok Build, after **Uninstall**, the extension stays in the list until you run **Developer:
   Reload Window**.
-- **Not through the extension yet:** the OpenAI Responses API, Gemini, and streamed calls. **Set up this project**
-  warns about the first two, and streamed calls show as skipped. See [What gets skipped](#what-gets-skipped).
+- **Not through the extension yet:** the OpenAI Responses API and Gemini. **Set up this project** warns about both.
+  Streamed calls are learned from but not yet answered from the cache: see [What gets skipped](#what-gets-skipped).
 
 ## Without the extension: the VS Code run recipe
 
@@ -275,9 +275,11 @@ the cache between runs.
 
 The proxy forwards these calls without looking them up. Observe mode records each one as skipped, with the reason:
 
-- **Streamed calls** (`"stream": true`). Most chat UIs stream. If yours does, every call shows as skipped. To try Sulci
-  on such an app, use the library around the stream: look up first, show a hit at once, and on a miss stream from
-  your model and store the assembled answer.
+- **Streamed calls** (`"stream": true`) are not answered from the cache yet. From sulci 1.16.0 the proxy looks each
+  one up and learns from it: the stream reaches your app unchanged, and when it ends cleanly the answer is stored, so
+  the same question asked without streaming is a hit. Observe mode gives streams a verdict like any call. To answer
+  a streaming app's repeats from the cache today, use the library around the stream: look up first, show a hit at
+  once, and on a miss stream from your model and store the assembled answer.
 
   ```python
   answer, similarity, depth = cache.get(question)

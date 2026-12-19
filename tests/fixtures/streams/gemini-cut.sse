@@ -1,0 +1,6 @@
+data: {"choices":[{"delta":{"content":"A","role":"assistant"},"index":0}],"created":1797647333,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: {"choices":[{"delta":{"extra_content":{"google":{"thought_signature":"EqQBCqEBAVjVB3sI8sSLjd6fFqNSVDgbaKv53ifby62lRHoH5SwawNoSf4hTkuzBhJFK1NLhOOprLLexpMn1KCrAahhjkaVhUW6FDFcV2IAGkeyFnzrEHS2Nf32cygJ7jfUrNLdBk/+kw+ThZS6K/BVO82o6qh5UrmURwyvUXHkYtDRHkiM3HmRsNcNj+WxRnsQPxj+7k53hDnd1ua0OiodkSCTKkI4="}},"role":"assistant"},"finish_reason":"length","index":0}],"created":1797647333,"id":"gemini-RECORDED","model":"gemini-3.5-flash-lite","object":"chat.completion.chunk"}
+
+data: [DONE]
+
