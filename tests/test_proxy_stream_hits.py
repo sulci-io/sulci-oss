@@ -117,7 +117,7 @@ def test_the_text_comes_back_exactly_through_the_proxy_s_own_reader(text):
         assert data.decode("ascii").splitlines() == data.decode("ascii").split("\n")[:-1]   # no client splits a line
         reader = StreamReader(api)
         reader.feed(data)
-        assert reader.why_not(True) is None and reader.text() == text and reader.finish == {0: ending}
+        assert reader.why_not() is None and reader.text() == text and reader.finish == {0: ending}
 
 
 def test_pieces_are_cut_before_a_space_and_never_inside_a_word():
@@ -169,7 +169,7 @@ def _body(route=CHAT, question=QUESTION, **extra):
 def _read(route, data) -> StreamReader:
     reader = StreamReader("anthropic" if route == MESSAGES else "openai")
     reader.feed(data)
-    assert reader.why_not(True) is None
+    assert reader.why_not() is None
     return reader
 
 

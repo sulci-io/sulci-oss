@@ -143,13 +143,14 @@ class StreamReader:
     def text(self) -> str:
         return "".join(self._parts.get(0, []))
 
-    def why_not(self, finished_cleanly: bool) -> Optional[str]:
-        """Why this stream's answer can't be stored, before the store rules run; None when it can go to them."""
+    def why_not(self) -> Optional[str]:
+        """Why this stream's answer can't be stored, before the store rules run; None when it can go to them. The
+        provider's end marker is what makes an answer whole, not how the connection ended (oss-0109)."""
         if self.unreadable:
             return "stream_unreadable"
         if self.too_long:
             return "stream_too_long"
-        if not finished_cleanly or not self.done:
+        if not self.done:
             return "stream_incomplete"
         return None
 

@@ -76,7 +76,7 @@ def test_the_recordings_are_byte_exact_on_every_checkout():
 @pytest.mark.parametrize("size", [0, 7, 1])
 def test_the_reader_reads_each_recording_whole_or_in_pieces(name, size):
     r = _read(name, size)
-    assert r.why_not(True) is None                        # ended with the provider's end marker, readable
+    assert r.why_not() is None                        # ended with the provider's end marker, readable
     blocks = chat_rules.finish_blocks(chat_rules.finish_of(r.payload(), _api(name)))
     assert blocks == EXPECTED[name]
     assert r.tools == (name == "openai-tool")
@@ -90,25 +90,26 @@ def test_the_usage_chunk_with_no_choices_is_read_and_adds_no_text():
     assert sorted(r._parts) == [0]
 
 
-def test_a_stream_cut_off_on_the_wire_or_left_by_the_caller_is_incomplete():
+def test_a_stream_is_whole_once_the_provider_s_end_marker_arrived_and_not_before():
     data = _sse("openai-plain")
     r = StreamReader("openai")
     r.feed(data[: len(data) // 2])
-    assert r.why_not(True) == "stream_incomplete"          # no [DONE]
-    assert _read("openai-plain").why_not(False) == "stream_incomplete"   # the caller went away
+    assert r.why_not() == "stream_incomplete"          # no [DONE]
+    r.feed(data[len(data) // 2:])
+    assert r.why_not() is None                         # the marker decides, however the connection ends (oss-0109)
 
 
 def test_too_much_text_is_not_assembled():
     r = StreamReader("openai", cap=50)
     r.feed(_sse("openai-plain"))
-    assert r.why_not(True) == "stream_too_long" and len(r.text()) <= 50
+    assert r.why_not() == "stream_too_long" and len(r.text()) <= 50
     assert STREAM_TEXT_CAP == 64 * 1024
 
 
 def test_an_event_that_is_not_json_is_unreadable():
     r = StreamReader("openai")
     r.feed(b"data: {not json\n\ndata: [DONE]\n\n")
-    assert r.why_not(True) == "stream_unreadable"
+    assert r.why_not() == "stream_unreadable"
 
 
 # ── through the proxy ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -360,6 +361,95 @@ def test_a_caller_who_leaves_never_leaves_a_partial_answer_stored(server):
         assert again.headers["x-sulci-cache"] == "miss"
     else:
         assert again.json()["choices"][0]["message"]["content"] == _read("openai-plain").text()   # the whole answer
+
+
+# ── oss-0109 (1.17.1): a real provider closes a moment after its end marker, and a caller may hang up on the marker ──
+
+class LateEnd:
+    """Sends a whole recording, then ends the response GAP seconds later, as a provider does over a network. Every
+    stand-in before 1.17.1 ended at once, so no test saw that the OpenAI SDK, which hangs up on [DONE], lost the answer."""
+    GAP = 0.5
+
+    def __init__(self):
+        self.calls = 0
+
+    def handler(self, request):
+        import asyncio
+        self.calls += 1
+        name = "anthropic-plain" if request.url.path.endswith("/messages") else "openai-plain"
+
+        async def body():
+            yield _sse(name)
+            await asyncio.sleep(self.GAP)
+        return httpx.Response(200, stream=_AsyncStream(body()), headers={"content-type": "text/event-stream"})
+
+
+@pytest.fixture
+def late_server(tmp_path, fake_embedder):
+    up = LateEnd()
+    app = build_app(_cache(tmp_path, fake_embedder, personalized=True),
+                    client=httpx.AsyncClient(transport=httpx.MockTransport(up.handler)), share_across_models=True)
+    port = _free_port()
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=srv.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if srv.started:
+            break
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}", up
+    srv.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.mark.parametrize("path,marker", [("/v1/chat/completions", b"[DONE]"), ("/v1/messages", b"message_stop")])
+def test_a_caller_who_hangs_up_on_the_end_marker_still_leaves_the_answer_stored(late_server, path, marker):
+    base, up = late_server
+    labels = []
+    for _ in range(3):                          # one straight after another, as an app asks its next question
+        with httpx.Client(timeout=10) as c, c.stream("POST", base + path, json=_openai(stream=True)) as r:
+            labels.append(r.headers["x-sulci-cache"])
+            seen = b""
+            for chunk in r.iter_raw():
+                seen += chunk
+                if marker in seen:
+                    break
+    assert labels == ["miss", "hit", "hit"] and up.calls == 1
+    time.sleep(LateEnd.GAP + 0.3)
+    calls = httpx.get(f"{base}/calls").json()["calls"]
+    assert [(c["cache"], c["reason"]) for c in calls] == [("miss", None), ("hit", None), ("hit", None)]   # once each
+
+
+def test_the_openai_sdk_s_streamed_answer_is_stored(late_server):
+    openai = pytest.importorskip("openai")
+    base, up = late_server
+    client = openai.OpenAI(base_url=f"{base}/v1", api_key="unused", max_retries=0)
+    labels, texts = [], []
+    for _ in range(3):
+        stream = client.chat.completions.create(**_openai(stream=True))
+        texts.append("".join(c.choices[0].delta.content or "" for c in stream if c.choices))
+        labels.append(stream.response.headers["x-sulci-cache"])
+    assert labels == ["miss", "hit", "hit"] and up.calls == 1
+    assert set(texts) == {_read("openai-plain").text()}
+
+
+def test_the_anthropic_sdk_s_streamed_answer_is_stored(late_server):
+    anthropic = pytest.importorskip("anthropic")
+    base, up = late_server
+    client = anthropic.Anthropic(base_url=base, api_key="unused", max_retries=0)
+    labels = []
+    for _ in range(2):
+        with client.messages.stream(model="m", max_tokens=300, messages=_openai()["messages"]) as stream:
+            stream.get_final_message()
+            labels.append(stream.response.headers["x-sulci-cache"])
+    assert labels == ["miss", "hit"] and up.calls == 1
+
+
+def test_a_caller_who_stays_gets_the_stream_to_its_end(late_server):
+    base, _up = late_server
+    started = time.monotonic()
+    r = httpx.post(f"{base}/v1/chat/completions", json=_openai(stream=True), timeout=10)
+    assert r.content == _sse("openai-plain") and time.monotonic() - started >= LateEnd.GAP * 0.9
 
 
 class _Dropped(httpx.AsyncByteStream):

@@ -282,7 +282,7 @@ The proxy forwards these calls without looking them up. Observe mode records eac
 Streaming is not a reason to skip a call. A streamed call (`"stream": true`) is looked up under the same rules, and
 observe mode gives it a verdict. From sulci 1.17.0 a hit is answered as a stream, in OpenAI's or Anthropic's format. On
 a miss the model's stream reaches your app unchanged, and its answer is stored when the stream ends cleanly (sulci
-1.16.0).
+1.17.1; 1.16.0 and 1.17.0 usually missed answers streamed to the OpenAI SDK).
 
 These are forwarded, and the answer is never stored:
 

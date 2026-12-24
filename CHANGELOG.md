@@ -8,6 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.17.1] — 2026-12-24 — sulci-proxy stores answers streamed to the OpenAI SDK
+
+A fix for `sulci-proxy`. With 1.16.0 and 1.17.0, answers streamed to the OpenAI SDK from a real provider were usually not
+stored, so repeats of them went to the model. If your app streams, upgrade. oss-0109.
+
+### Fixed (oss-0109)
+- **An answer streamed to a caller that hangs up on the end marker is stored.** The OpenAI SDK closes the connection as
+  soon as it reads `[DONE]`; a provider closes its side a moment later. The proxy waited for the provider's close, saw
+  the caller leave first, and recorded `stream_incomplete`. The provider's end marker (`[DONE]`, `message_stop`) now
+  decides that an answer is whole, and it is stored as soon as the marker has been passed on, before the caller's next
+  request. A stream without its marker is still never stored. Callers always got the right answer; none was served
+  wrongly. Found in a walk against OpenAI: every stand-in provider in the tests ended its response at once, so
+  `tests/test_proxy_streams.py` gains one that ends it later, read by both SDKs.
+
 ## [1.17.0] — 2026-12-24 — sulci-proxy answers streamed calls from the cache
 
 A minor release, for `sulci-proxy` only. A streaming app's repeated question is now a hit, answered as a stream in
