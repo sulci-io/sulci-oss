@@ -1,5 +1,12 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-24 against `sulci` **1.17.0** — `check_api_surface.py --show`, its output diffed against the
+same command at oss-0107's tree `0edad7e8` (1.16.0 with oss-0107; each tree read by AST from its own source): only the
+version banner differs, 93 lines. 1.17.0 changes what `sulci-proxy` does with a streamed request the cache can answer
+(answered as a stream; it went to the model before) and adds `openai_stream`, `anthropic_stream` and `pieces` to
+`sulci.proxy.streams`, which the checker does not enumerate; no measured name, signature or default changes. A new
+feature, hence a minor release. The 1.16.0 measurement follows.
+
 **Measured:** 2026-12-19 against `sulci` **1.16.0** — `check_api_surface.py --show`, its output diffed against the
 same command at oss main `799a487` (1.15.0 with oss-0104 and oss-0105; each tree read by AST from its own source):
 only the version banner differs, 93 lines. 1.16.0 changes what `sulci-proxy` does with a streamed request (looked up,
