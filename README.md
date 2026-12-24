@@ -358,7 +358,8 @@ arrives at once, in pieces of up to 40 characters, and its usage is zero (OpenAI
 sets `stream_options.include_usage`). A miss is forwarded as it arrives, unchanged; the proxy reads it alongside and,
 when it ends cleanly, stores the assembled answer under the same rules, so the question is then a hit whether it is
 streamed or not (1.16.0). A stream that is cut off, broken off before its end, or over 64 KB of text is not stored
-(`stream_incomplete`, `stream_too_long`). A stream's labels are in `/calls` once it ends.
+(`stream_incomplete`, `stream_too_long`). A stream's labels are in `/calls` once it ends. Use 1.17.1 or later: before it,
+answers streamed to the OpenAI SDK were usually not stored.
 
 **Not cached, by design:** tool-call responses are never stored, because their arguments are
 state-dependent and a stale one sends an agent to the wrong file. Since 1.12.0 an

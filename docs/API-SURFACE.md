@@ -1,5 +1,9 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-24 against `sulci` **1.17.1** — `check_api_surface.py --show`, its output diffed against the
+same command at `v1.17.0`: only the version banner differs, 93 lines. 1.17.1 fixes when `sulci-proxy` stores a streamed
+answer; no measured name, signature or default changes. A fix, hence a patch release. The 1.17.0 measurement follows.
+
 **Measured:** 2026-12-24 against `sulci` **1.17.0** — `check_api_surface.py --show`, its output diffed against the
 same command at oss-0107's tree `0edad7e8` (1.16.0 with oss-0107; each tree read by AST from its own source): only the
 version banner differs, 93 lines. 1.17.0 changes what `sulci-proxy` does with a streamed request the cache can answer

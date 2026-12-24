@@ -482,8 +482,10 @@ def build_app(
                    path: str = "") -> Response:
         """oss-0105 (1.16.0, M3 step A): a cacheable streamed miss. Every chunk reaches the caller as it arrives,
         unchanged and unbuffered (decoded: Content-Encoding is stripped, as in _passthrough); a StreamReader reads the
-        same chunks beside it. When the stream has ended, and only if it ended with the provider's end marker while
-        the caller was still there, the assembled answer goes to STORE with the checks a non-streamed answer gets. The
+        same chunks beside it. Once the provider's end marker has been passed on, the assembled answer goes to STORE
+        with the checks a non-streamed answer gets; without the marker nothing is stored. oss-0109 (1.17.1): the marker
+        decides, not the end of the connection. A provider closes a moment after it, and the OpenAI SDK hangs up as
+        soon as it has read it, so waiting for the close lost the answer. The
         headers go out first, so they say what was known then (``miss``, an observe verdict); the store's outcome
         (``miss-uncacheable`` with its reason, a follow-up label) reaches the feed and /stats, which record a stream
         when it ends: its ``ms`` is the time to the last byte."""
@@ -505,32 +507,39 @@ def build_app(
         reader = StreamReader(api) if resp.status_code == 200 else None
         started = getattr(request.state, "sulci_started", None) or time.monotonic()
 
+        def settle():
+            """Store the answer, or say why not, and record the call. Once per stream."""
+            final = dict(headers)
+            if reader is not None:
+                why_not = reader.why_not()
+                if why_not:
+                    final["x-sulci-cache"] = "miss-uncacheable"
+                    final["x-sulci-reason"] = why_not
+                else:
+                    try:
+                        store(reader.payload(), final)
+                    except Exception as exc:  # pragma: no cover - a store must never break a call
+                        logger.warning("sulci store failed: %s", exc)
+            if feed is not None:
+                try:
+                    feed.add(_record_of(request, path, final, resp.status_code, started))
+                except Exception as exc:  # pragma: no cover - the feed must never break a call
+                    logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
+
         async def forward():
-            clean = False
+            settled = False
             try:
                 async for chunk in resp.aiter_bytes():
-                    if reader is not None:
+                    if reader is not None and not settled:
                         reader.feed(chunk)
                     yield chunk
-                clean = True
+                    if reader is not None and reader.done and not settled:
+                        settled = True      # before the caller's next request, which can follow the marker at once
+                        settle()
             finally:
+                if not settled:             # no marker, not read, or the caller hung up on the marker itself
+                    settle()
                 await resp.aclose()
-                final = dict(headers)
-                if reader is not None:
-                    why_not = reader.why_not(clean)
-                    if why_not:
-                        final["x-sulci-cache"] = "miss-uncacheable"
-                        final["x-sulci-reason"] = why_not
-                    else:
-                        try:
-                            store(reader.payload(), final)
-                        except Exception as exc:  # pragma: no cover - a store must never break a call
-                            logger.warning("sulci store failed: %s", exc)
-                if feed is not None:
-                    try:
-                        feed.add(_record_of(request, path, final, resp.status_code, started))
-                    except Exception as exc:  # pragma: no cover - the feed must never break a call
-                        logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
 
         response = StreamingResponse(forward(), status_code=resp.status_code, headers=headers)
         response.sulci_records_itself = True
