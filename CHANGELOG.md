@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.17.0] — 2026-12-24 — sulci-proxy answers streamed calls from the cache
+
+A minor release, for `sulci-proxy` only. A streaming app's repeated question is now a hit, answered as a stream in
+OpenAI's or Anthropic's own format, with the headers of any hit and zero usage. 1.16.0 looked streams up and learned
+from them; this completes it. Misses, skipped calls and observe mode are unchanged, and so is the library's API.
+oss-0107; the release is oss-0108.
+
 ### Added (oss-0107)
 - **sulci-proxy answers streamed calls from the cache (oss-0107, M3 step B).** A hit on a request with
   `"stream": true` went to the model (`bypass`, `stream`), so a streaming app paid for every repeat. It is now answered
