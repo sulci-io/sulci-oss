@@ -23,14 +23,17 @@ Install:
 
 DESIGN DECISIONS, so they are not re-litigated
 ──────────────────────────────────────────────
-1. **Streams are learned from, not yet answered (1.16.0, oss-0105, M3 step A).** A request with
+1. **Streams are learned from (1.16.0, oss-0105) and answered from the cache (1.17.0, oss-0107).** A request with
    ``"stream": true`` is read by the rules as the same request unstreamed and looked up in the same scope. It is
    forwarded as it arrives, unchanged and unbuffered, and ``sulci.proxy.streams.StreamReader`` reads the same bytes
    beside it. Only when the stream ends with the provider's end marker is the assembled answer stored, with the checks
    a non-streamed answer gets; one cut off, broken off or over 64 KB of text is not (``stream_incomplete``,
-   ``stream_too_long``, ``stream_unreadable``). The same question asked without streaming is then a hit. A stream
-   itself is never answered from the cache yet: one the cache could answer goes to the model (``bypass``,
-   ``stream``); serving hits as streams is step B (1.17.0). Before 1.16.0 every stream passed through uncached.
+   ``stream_too_long``, ``stream_unreadable``). The same question is then a hit, streamed or not, whichever way it was
+   first asked. A hit on a stream is a stream in the route's own format, with the headers of any hit
+   (``openai_stream``, ``anthropic_stream``): the provider's events in their order, the text in pieces of at most 40
+   characters, zero usage (no tokens were used), and no pause between pieces, since arriving at once is the point.
+   Before 1.17.0 a stream the cache could answer went to the model (``bypass``, ``stream``); before 1.16.0 every
+   stream passed through uncached.
 2. **Only the last user turn is embedded**, with prior turns supplied as
    session context — that is what ``context_window`` is for. Embedding the
    whole flattened transcript would make every turn a unique key and defeat
@@ -79,8 +82,8 @@ DESIGN DECISIONS, so they are not re-litigated
    on its last user message alone, so a chat app that only set a base URL could be served another conversation's
    follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
    Follow-up words, questions about one record or right now, personal details anywhere in the request, and requests
-   offering tools never touch the cache, and a stream is never answered from it (decision 1); refusals, answers naming other identifiers and answers carrying
-   personal details are never stored; a hit naming other identifiers is turned away. The system prompt and the
+   offering tools never touch the cache, streamed or not (decision 1); refusals, answers naming other identifiers and
+   answers carrying personal details are never stored; a hit naming other identifiers is turned away. The system prompt and the
    answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
    ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
    ``x-sulci-user-id`` scopes to one end user (a proxy-built Cache is personalized; an injected one that is not
@@ -102,7 +105,8 @@ DESIGN DECISIONS, so they are not re-litigated
    user or session id**: whether the call carried each header is a boolean. Kept in memory only, so a restart empties
    it (``seq`` starts again at 1). ``/stats`` gains ``"calls"``: totals by label and by reason since the proxy started.
    It is read like ``/stats``, with no authentication (decision 4): it holds less than the cache it sits beside. A stream
-   is recorded when it ends (1.16.0), so its ``ms`` is the time to its last byte and its label is the store's outcome.
+   is recorded when it ends (1.16.0), so its ``ms`` is the time to its last byte and its label is the store's outcome,
+   or ``hit`` for one answered from the cache (1.17.0).
 
 11. **Any OpenAI-compatible provider (oss-0095): ``--openai-base-url``.** It takes exactly what an OpenAI SDK's
    ``base_url`` takes, and a miss on ``/v1/chat/completions`` is forwarded to ``<base>/chat/completions``. So a
@@ -120,6 +124,7 @@ DESIGN DECISIONS, so they are not re-litigated
 
 from __future__ import annotations
 
+import asyncio
 import collections
 import json
 import logging
@@ -146,7 +151,7 @@ from sulci import Cache
 from sulci import chat_rules
 from sulci._usage import accepts_usage, checked_usage
 from sulci.sessions.errors import SulciSessionError
-from sulci.proxy.streams import StreamReader
+from sulci.proxy.streams import StreamReader, anthropic_stream, openai_stream
 
 __all__ = ["build_app", "extract_prompt", "is_cacheable_response"]
 
@@ -445,9 +450,9 @@ def build_app(
 
     async def _passthrough(request: Request, upstream: str, path: str, raw: bytes, reason: str,
                            label: str = "bypass", extra: Optional[dict] = None):
-        """Forward verbatim. Used for streaming and uncacheable shapes. oss-0104: ``reason`` goes out as
-        ``x-sulci-reason`` beside ``x-sulci-cache: bypass`` (``stream``, or ``unreadable`` for a body that is not a JSON
-        object), as every other bypass says why (1.10.0); the feed records it from the header."""
+        """Forward verbatim. Used for a stream the cache may not answer (tools, a follow-up, …) and for a body that is
+        not a JSON object (``unreadable``). oss-0104: ``reason`` goes out as ``x-sulci-reason`` beside the label, as
+        every other bypass says why (1.10.0); the feed records it from the header."""
         req = app.state.client.build_request(
             request.method,
             upstream,
@@ -528,6 +533,36 @@ def build_app(
                         logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
 
         response = StreamingResponse(forward(), status_code=resp.status_code, headers=headers)
+        response.sulci_records_itself = True
+        return response
+
+    def _hit_stream(request: Request, path: str, body: dict, api: str, text: str, model: str,
+                    headers: dict) -> Response:
+        """oss-0107 (1.17.0, M3 step B): a hit on a streamed request, as a stream in the route's format. The feed
+        records it when it ends, as any stream (decision 10), including one whose caller left before the end."""
+        if api == "anthropic":
+            events = anthropic_stream(text, model)
+        else:
+            options = body.get("stream_options")
+            events = openai_stream(text, model, isinstance(options, dict) and bool(options.get("include_usage")))
+        started = request.state.sulci_started
+
+        async def send():
+            try:
+                for event in events:
+                    yield event
+                    # Not a delay: the loop gets a turn, so other calls aren't held up and a caller who left is
+                    # noticed. Nothing here waits, so without it the whole answer is written to a closed socket.
+                    await asyncio.sleep(0)
+            finally:
+                if feed is not None:
+                    try:
+                        feed.add(_record_of(request, path, headers, 200, started))
+                    except Exception as exc:  # pragma: no cover - the feed must never break a call
+                        logger.warning("sulci-proxy: the call feed could not record a call: %s", type(exc).__name__)
+
+        response = StreamingResponse(send(), headers={**headers, "cache-control": "no-cache"},
+                                     media_type="text/event-stream")
         response.sulci_records_itself = True
         return response
 
@@ -618,7 +653,7 @@ def build_app(
         api = "anthropic" if path.endswith("/messages") else "openai"
         # oss-0105 (1.16.0, M3 step A, design decision 1): a streamed request is read by the rules as the same request
         # unstreamed, so it is looked up in the same scope, and its finished answer can be stored. "stream" and
-        # "stream_options" only say how the answer travels. A stream is still never answered from the cache (step B).
+        # "stream_options" only say how the answer travels: a hit travels the same way (oss-0107).
         streaming = bool(body.get("stream"))
         rules_body = {k: v for k, v in body.items() if k not in ("stream", "stream_options")} if streaming else body
 
@@ -666,19 +701,15 @@ def build_app(
             observed = sulci_cache._observe_label() if observing else None
             if observed in ("would_hit", "would_refuse"):
                 request.state.sulci_similarity = similarity   # oss-0092: the feed's similarity for a verdict
-            if hit is not None and streaming:
-                # oss-0105 (M3 step A): the cache holds an answer, but a stream is not answered from it until step B
-                # (1.17.0). The model answers, unchanged, and nothing is stored: the answer is already cached.
-                return await _passthrough(request, upstream, path, raw, "stream")
             if hit is not None:
-                return JSONResponse(
-                    envelope(hit, model),
-                    headers={
-                        "x-sulci-cache": "hit",
-                        "x-sulci-similarity": str(similarity),
-                        "x-sulci-context-depth": str(depth),
-                    },
-                )
+                hit_headers = {
+                    "x-sulci-cache": "hit",
+                    "x-sulci-similarity": str(similarity),
+                    "x-sulci-context-depth": str(depth),
+                }
+                if streaming:
+                    return _hit_stream(request, path, body, api, hit, model, hit_headers)
+                return JSONResponse(envelope(hit, model), headers=hit_headers)
 
         def _store(payload, headers) -> None:
             """The store decision for an answer the model gave (oss-0105: a non-streamed reply, or a finished stream's

@@ -4,8 +4,8 @@
 tests/test_proxy_streams.py — oss-0105 (1.16.0, M3 step A): sulci-proxy learns from streamed answers.
 
 A cacheable streamed request is looked up, forwarded as it arrives (unchanged, unbuffered), and read beside the bytes;
-when the stream ends cleanly its answer is stored with the checks a non-streamed answer gets, so the same question asked
-without streaming is then a hit. A stream is never answered from the cache (that is step B, 1.17.0).
+when the stream ends cleanly its answer is stored with the checks a non-streamed answer gets, so the same question is
+then a hit. Answering a stream from the cache (step B, 1.17.0) is tests/test_proxy_stream_hits.py.
 
 The streams are real ones, recorded from OpenAI, Anthropic and Gemini (tests/fixtures/streams/README.md).
 """
@@ -221,15 +221,6 @@ def test_a_cut_off_or_tool_calling_stream_reaches_the_caller_and_is_not_stored(m
     plain = {k: v for k, v in body.items() if k != "stream"}
     again = client.post(route, json=plain)
     assert again.headers["x-sulci-cache"] == "miss" and up.calls == 2       # nothing was stored
-
-
-def test_a_stream_the_cache_holds_is_still_answered_by_the_model(make):
-    """Step A never answers a stream from the cache (step B will); the model answers, and nothing changes."""
-    client, up = make("openai-plain")
-    client.post("/v1/chat/completions", json=_openai(stream=True))
-    r = client.post("/v1/chat/completions", json=_openai(stream=True))
-    assert (r.headers["x-sulci-cache"], r.headers["x-sulci-reason"]) == ("bypass", "stream")
-    assert r.content == _sse("openai-plain") and up.calls == 2
 
 
 def test_a_stream_with_tools_or_a_follow_up_goes_through_with_its_reason(make):

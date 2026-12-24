@@ -8,6 +8,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added (oss-0107)
+- **sulci-proxy answers streamed calls from the cache (oss-0107, M3 step B).** A hit on a request with
+  `"stream": true` went to the model (`bypass`, `stream`), so a streaming app paid for every repeat. It is now answered
+  as a stream in the route's own format: `chat.completion.chunk` events ending in `[DONE]` on `/v1/chat/completions`,
+  `message_start` to `message_stop` on `/v1/messages`. The text comes in pieces of up to 40 characters cut before a
+  space, with no pause between them. The headers are those of any hit (`x-sulci-cache: hit`, `x-sulci-similarity`,
+  `x-sulci-context-depth`), and `/calls` records a `hit` when the stream ends. Usage is zero, as on a non-streamed hit;
+  OpenAI's usage chunk is sent only when the request sets `stream_options.include_usage`. Misses, skipped calls and
+  observe mode are unchanged. The proxy no longer sends `x-sulci-reason: stream`. Checked field by field against the
+  recorded provider streams (`tests/fixtures/streams/`), and read back by the `openai` and `anthropic` SDKs where they
+  are installed.
+
 ## [1.16.0] — 2026-12-19 — sulci-proxy learns from streamed answers
 
 A minor release, for `sulci-proxy` only. A streamed request is looked up like any other and forwarded as it arrives,

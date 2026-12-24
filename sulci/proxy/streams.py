@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
-"""oss-0105 (1.16.0, M3 step A): read a provider's streamed answer beside the bytes sulci-proxy forwards.
+"""Streams, both ways: ``StreamReader`` learns an answer from one, ``openai_stream`` / ``anthropic_stream`` serve one.
+
+oss-0105 (1.16.0, M3 step A): read a provider's streamed answer beside the bytes sulci-proxy forwards.
 
 The proxy forwards every chunk to the caller as it arrives, unchanged. A ``StreamReader`` is fed the same chunks and
 assembles what a non-streamed reply would have said: the text, how it ended, whether it called a tool, and the usage the
@@ -15,9 +17,17 @@ OpenAI-compatible endpoint), kept in ``tests/fixtures/streams/``:
   keys (``obfuscation``, ``service_tier``) ignored, then ``data: [DONE]``.
 - **Anthropic:** ``message_start`` … ``content_block_delta`` (``text_delta``) … ``message_delta`` (``stop_reason``) …
   ``message_stop``; ``ping`` ignored.
+
+oss-0107 (1.17.0, M3 step B): a cached answer as the stream the caller asked for. ``openai_stream`` and
+``anthropic_stream`` yield the events the recordings show, in their order, with the text in pieces of at most
+``PIECE_CHARS`` characters cut before a space. Every count is zero, because no tokens were used upstream. What a
+provider says about its own service is not copied, because no provider served this: ``system_fingerprint``,
+``service_tier``, ``obfuscation`` (OpenAI), ``service_tier``, ``inference_geo``, ``speed`` and ``ping`` (Anthropic).
 """
 import json
-from typing import Optional
+import time
+import uuid
+from typing import Iterator, Optional
 
 #: The most text one stream is assembled to (design D5). Beyond it the stream still reaches the caller whole, but is
 #: not stored: ``stream_too_long``.
@@ -162,3 +172,74 @@ class StreamReader:
         if self.usage is not None:
             out["usage"] = self.usage
         return out
+
+
+# ── oss-0107: a cached answer, as a stream ──────────────────────────────────────────────────────────────────────────
+
+#: The most characters one content event carries (design D4).
+PIECE_CHARS = 40
+
+
+def pieces(text: str, size: int = PIECE_CHARS) -> Iterator[str]:
+    """TEXT in pieces of at most SIZE characters, cut before whitespace (so a piece starts with its space, as the
+    providers' do); a longer run without any, such as a URL or Chinese text, is cut at SIZE. Joined, they are TEXT."""
+    start = 0
+    while start < len(text):
+        end = start + size
+        if end < len(text):
+            end = next((i for i in range(end, start, -1) if text[i].isspace()), end)
+        yield text[start:end]
+        start = end
+
+
+def _event(obj: dict, name: Optional[str] = None) -> bytes:
+    # json.dumps escapes everything outside ASCII, so an answer holding U+2028 or U+0085 can't be split by a client
+    # that reads lines with str.splitlines(), and a lone surrogate can't break the encoding.
+    line = f"data: {json.dumps(obj, separators=(',', ':'))}\n\n"
+    return (f"event: {name}\n{line}" if name else line).encode("ascii")
+
+
+def openai_stream(text: str, model: str, include_usage: bool = False) -> Iterator[bytes]:
+    """``chat.completion.chunk`` events: the role, the text, the ``stop``, the usage if asked for, ``[DONE]``."""
+    head = {"id": f"chatcmpl-{uuid.uuid4().hex}", "object": "chat.completion.chunk", "created": int(time.time()),
+            "model": model}
+
+    def chunk(delta: dict, finish: Optional[str] = None) -> bytes:
+        out = {**head, "choices": [{"index": 0, "delta": delta, "logprobs": None, "finish_reason": finish}]}
+        if include_usage:
+            out["usage"] = None         # as OpenAI: null on every chunk but the last
+        return _event(out)
+
+    yield chunk({"role": "assistant", "content": "", "refusal": None})
+    for piece in pieces(text):
+        yield chunk({"content": piece})
+    yield chunk({}, "stop")
+    if include_usage:
+        yield _event({**head, "choices": [], "usage": {
+            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0,
+            "prompt_tokens_details": {"cached_tokens": 0, "audio_tokens": 0},
+            "completion_tokens_details": {"reasoning_tokens": 0, "audio_tokens": 0, "accepted_prediction_tokens": 0,
+                                          "rejected_prediction_tokens": 0}}})
+    yield b"data: [DONE]\n\n"
+
+
+def anthropic_stream(text: str, model: str) -> Iterator[bytes]:
+    """Anthropic's events, ``message_start`` to ``message_stop``, ending with ``end_turn``."""
+    def event(kind: str, **fields) -> bytes:
+        return _event({"type": kind, **fields}, kind)
+
+    counts = {"input_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    yield event("message_start", message={
+        "model": model, "id": f"msg_{uuid.uuid4().hex}", "type": "message", "role": "assistant", "content": [],
+        "container": None, "stop_reason": None, "stop_sequence": None, "stop_details": None,
+        "usage": {**counts, "cache_creation": {"ephemeral_5m_input_tokens": 0, "ephemeral_1h_input_tokens": 0},
+                  "output_tokens": 0},
+        "diagnostics": None})
+    yield event("content_block_start", index=0, content_block={"type": "text", "text": ""})
+    for piece in pieces(text):
+        yield event("content_block_delta", index=0, delta={"type": "text_delta", "text": piece})
+    yield event("content_block_stop", index=0)
+    yield event("message_delta",
+                delta={"stop_reason": "end_turn", "stop_sequence": None, "stop_details": None, "container": None},
+                usage={**counts, "output_tokens": 0})
+    yield event("message_stop")
