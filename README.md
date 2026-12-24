@@ -313,7 +313,7 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
   `not_first_turn`), and so is one whose question leans on what came before ("How do I fix it?", `followup_words`).
 - **Never cached** (`bypass`): questions about one person's record or about right now ("Where is my order?", "status
   of", "today"), anything carrying an email address, phone or card number (the system prompt included), and
-  requests that offer tools. A stream is looked up and learned from, but not answered from the cache (see below).
+  requests that offer tools. A streamed request follows the same rules (see below).
 - **Part of the key:** the system prompt and answer-shaping settings (`response_format`, `stop`, …; not `temperature`,
   `top_p`, `seed` or `max_tokens`), besides the model. A request with neither keeps the key it had in 1.9.0.
 - **Never stored** (`miss-uncacheable`): refusals, an answer naming other identifiers than the question (an E42 answer
@@ -352,12 +352,13 @@ anything but localhost.
 path, shared with anything else that omits `db_path`. Pointing the proxy at it
 means unrelated entries can satisfy a lookup.
 
-**Streams (1.16.0).** A streamed request (`"stream": true`) is looked up like any other and forwarded as it
-arrives, unchanged. The proxy reads the stream beside it and, when it ends cleanly, stores the assembled answer under
-the same rules, so the same question asked without streaming is then a hit. A stream is not answered from the cache
-yet: one the cache could answer goes to the model (`bypass`, `x-sulci-reason: stream`). A stream that is cut off,
-broken off before its end, or over 64 KB of text is not stored (`stream_incomplete`, `stream_too_long`). Its labels are
-in `/calls` once it ends.
+**Streams (1.17.0).** A streamed request (`"stream": true`) is looked up like any other. A hit is answered as a stream
+in the route's own format, OpenAI's chunks or Anthropic's events, with the same `x-sulci-*` headers as any hit. It
+arrives at once, in pieces of up to 40 characters, and its usage is zero (OpenAI's usage chunk is sent when the request
+sets `stream_options.include_usage`). A miss is forwarded as it arrives, unchanged; the proxy reads it alongside and,
+when it ends cleanly, stores the assembled answer under the same rules, so the question is then a hit whether it is
+streamed or not (1.16.0). A stream that is cut off, broken off before its end, or over 64 KB of text is not stored
+(`stream_incomplete`, `stream_too_long`). A stream's labels are in `/calls` once it ends.
 
 **Not cached, by design:** tool-call responses are never stored, because their arguments are
 state-dependent and a stale one sends an agent to the wrong file. Since 1.12.0 an
@@ -420,7 +421,8 @@ without the extension (they also work in Grok Build and Devin Desktop), MCP conf
 Desktop and Grok Build, and the same recipe as PyCharm run configurations, each walked end to end in that editor. They
 run your app through `sulci-proxy --observe` on `127.0.0.1`: every call still goes to your model, and Sulci records
 what it would have served for you to review. They're for trying Sulci on an app you are building. Putting Sulci in
-front of your editor's own coding assistant saves almost nothing, because those tools stream and make tool calls.
+front of your editor's own coding assistant saves almost nothing, because its calls offer tools, and those are never
+cached.
 
 
 ## ⚠️ The MCP, proxy, LiteLLM and LlamaIndex extras need Python 3.10+

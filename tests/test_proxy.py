@@ -242,10 +242,9 @@ def test_cached_anthropic_reply_is_valid_shape(cache):
 
 
 # ── things that must NOT be cached ───────────────────────────────────────
-def test_a_stream_is_never_answered_from_the_cache(cache):
-    """oss-0105 (1.16.0, M3 step A): a stream is looked up (a miss here) and forwarded as it arrives. This one reports no
-    finish_reason, so it is not stored, and the second goes upstream too. A stream is never answered from the cache
-    until step B (1.17.0); tests/test_proxy_streams.py has the rest."""
+def test_a_stream_with_no_finish_reason_is_not_stored(cache):
+    """oss-0105 (1.16.0): a stream is looked up (a miss here) and forwarded as it arrives. This one reports no
+    finish_reason, so it is not stored, and the second goes upstream too. tests/test_proxy_streams.py has the rest."""
     up = Upstream(sse=True)
     c = make(cache, up)
     streaming = dict(OPENAI_BODY, stream=True)
@@ -253,7 +252,7 @@ def test_a_stream_is_never_answered_from_the_cache(cache):
     assert r1.headers["x-sulci-cache"] == "miss"
     assert r1.text == 'data: {"choices":[{"delta":{"content":"hi"}}]}\n\ndata: [DONE]\n\n'   # unchanged
     c.post("/v1/chat/completions", json=streaming)
-    assert len(up.calls) == 2  # never served from cache
+    assert len(up.calls) == 2  # nothing was stored to serve
 
 
 def test_tool_call_responses_are_not_stored(cache):

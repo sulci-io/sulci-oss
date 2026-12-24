@@ -100,7 +100,8 @@ a repeat too.
 - input and output tokens saved, with the share of would-be hits whose token counts were known;
 - people's ratings (with how many of them are exact repeats), and the 95% upper bound on the wrong-hit rate (Wilson
   score interval);
-- calls not counted, by reason: streams the proxy never looked up, refusals by your `accept`, follow-ups not stored;
+- calls not counted, by reason: calls the proxy never looked up (tools, personal details, …), refusals by your
+  `accept`, follow-ups not stored;
 - the run's settings and window, and whether it reached the minimums (500 looked-up calls, 100 rated pairs).
 
 It states measured numbers only, with no prices and no verdict.

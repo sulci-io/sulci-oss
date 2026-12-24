@@ -17,9 +17,8 @@ review those would-be answers and read a measured report. Your users never see a
 serve them.
 
 > **What this is not for:** putting Sulci in front of your editor's own coding assistant (Copilot Chat, the agents in
-> Grok Build and Devin Desktop, Claude Code). Those tools stream their replies and mostly make tool calls, and Sulci
-> passes both through without caching them (see [What gets skipped](#what-gets-skipped)). You would see almost no
-> hits.
+> Grok Build and Devin Desktop, Claude Code). Their calls mostly offer tools, and Sulci passes such calls
+> through without caching them (see [What gets skipped](#what-gets-skipped)). You would see almost no hits.
 
 ## What you need
 
@@ -122,7 +121,8 @@ described in the recipe below. **⚡** switches the proxy to serving from the ca
 - **Removing it.** In Grok Build, after **Uninstall**, the extension stays in the list until you run **Developer:
   Reload Window**.
 - **Not through the extension yet:** the OpenAI Responses API and Gemini. **Set up this project** warns about both.
-  Streamed calls are learned from but not yet answered from the cache: see [What gets skipped](#what-gets-skipped).
+- **Streamed calls** are answered from the cache like any other call from sulci 1.17.0, as a stream. Sulci Cache 0.1.2
+  still says they aren't: it was written for sulci 1.16.0.
 
 ## Without the extension: the VS Code run recipe
 
@@ -275,22 +275,14 @@ the cache between runs.
 
 The proxy forwards these calls without looking them up. Observe mode records each one as skipped, with the reason:
 
-- **Streamed calls** (`"stream": true`) are not answered from the cache yet. From sulci 1.16.0 the proxy looks each
-  one up and learns from it: the stream reaches your app unchanged, and when it ends cleanly the answer is stored, so
-  the same question asked without streaming is a hit. Observe mode gives streams a verdict like any call. To answer
-  a streaming app's repeats from the cache today, use the library around the stream: look up first, show a hit at
-  once, and on a miss stream from your model and store the assembled answer.
-
-  ```python
-  answer, similarity, depth = cache.get(question)
-  if answer is None:
-      answer = "".join(stream_from_your_model(question))  # show the chunks as they arrive
-      cache.set(question, answer)
-  ```
-
 - **Calls that offer tools.** An agent's tool loop isn't cached. Its repeated final answers can be.
 - **Follow-ups in a conversation, personal details, and questions about one record or right now.** These are the chat
   rules (`sulci.chat_rules`), so one conversation's or one user's answer is never served to another.
+
+Streaming is not a reason to skip a call. A streamed call (`"stream": true`) is looked up under the same rules, and
+observe mode gives it a verdict. From sulci 1.17.0 a hit is answered as a stream, in OpenAI's or Anthropic's format. On
+a miss the model's stream reaches your app unchanged, and its answer is stored when the stream ends cleanly (sulci
+1.16.0).
 
 These are forwarded, and the answer is never stored:
 
