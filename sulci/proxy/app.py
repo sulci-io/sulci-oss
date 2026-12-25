@@ -82,8 +82,8 @@ DESIGN DECISIONS, so they are not re-litigated
    on its last user message alone, so a chat app that only set a base URL could be served another conversation's
    follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
    Follow-up words, questions about one record or right now, personal details anywhere in the request, and requests
-   offering tools never touch the cache, streamed or not (decision 1); refusals, answers naming other identifiers and
-   answers carrying personal details are never stored; a hit naming other identifiers is turned away. The system prompt and the
+   offering tools never touch the cache, streamed or not (decision 1); refusals, answers naming other identifiers or
+   quantities and answers carrying personal details are never stored; a hit naming others is turned away. The system prompt and the
    answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
    ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
    ``x-sulci-user-id`` scopes to one end user (a proxy-built Cache is personalized; an injected one that is not

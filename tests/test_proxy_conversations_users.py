@@ -188,6 +188,25 @@ def test_a_hit_naming_other_identifiers_is_turned_away(tmp_path, fake_embedder, 
     assert label != "hit" and "E42" not in text and up.calls == 1
 
 
+class _OneMeaning:
+    """Every text embeds the same: two questions that differ only in a number score 0.96-0.99 with MiniLM."""
+    dimension = 4
+
+    def embed(self, text):
+        return [1.0, 0.0, 0.0, 0.0]
+
+
+@pytest.mark.parametrize("stored,answer,asked", [
+    ("Is 1,000 mg of paracetamol safe?", "Yes, 1,000 mg is a usual dose.", "Is 2,000 mg of paracetamol safe?"),
+    ("Can I return shoes after 30 days?", "Yes, within 30 days.", "Can I return shoes after 90 days?")])
+def test_another_quantitys_answer_is_turned_away(tmp_path, proxy, stored, answer, asked):
+    """oss-0110: through 1.17.1 the second question was served the first one's answer."""
+    cache = Cache(backend="sqlite", db_path=str(tmp_path / "q"), embedding_model=_OneMeaning(), threshold=0.85)
+    c, up = proxy(reply=answer, cache=cache)
+    assert chat(c, [U(stored)])[0] == "miss" and chat(c, [U(stored)])[0] == "hit"       # the right one still hits
+    assert chat(c, [U(asked)])[0] != "hit" and up.calls == 2
+
+
 # ── sessions (D3), standalone, the managed backend (D2), Anthropic ───────────────────────────────────────────────────
 
 def test_with_a_session_header_the_library_session_rules_apply(proxy):
