@@ -198,9 +198,11 @@ class _OneMeaning:
 
 @pytest.mark.parametrize("stored,answer,asked", [
     ("Is 1,000 mg of paracetamol safe?", "Yes, 1,000 mg is a usual dose.", "Is 2,000 mg of paracetamol safe?"),
-    ("Can I return shoes after 30 days?", "Yes, within 30 days.", "Can I return shoes after 90 days?")])
+    ("Can I return shoes after 30 days?", "Yes, within 30 days.", "Can I return shoes after 90 days?"),
+    ("Is the desk open at 9 am?", "Yes, it opens at 9 am.", "Is the desk open at 11 pm?"),             # oss-0112
+    ("Does delivery take 5 days?", "Yes, 5 days.", "Does delivery take 5 business days?")])
 def test_another_quantitys_answer_is_turned_away(tmp_path, proxy, stored, answer, asked):
-    """oss-0110: through 1.17.1 the second question was served the first one's answer."""
+    """oss-0110, oss-0112: through 1.17.1 (clock times and business days: 1.17.2) the second question was served the first one's answer."""
     cache = Cache(backend="sqlite", db_path=str(tmp_path / "q"), embedding_model=_OneMeaning(), threshold=0.85)
     c, up = proxy(reply=answer, cache=cache)
     assert chat(c, [U(stored)])[0] == "miss" and chat(c, [U(stored)])[0] == "hit"       # the right one still hits

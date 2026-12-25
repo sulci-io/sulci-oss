@@ -8,6 +8,25 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.17.3] — 2026-12-25 — a cached answer about 9 am never answers a question about 11 am
+
+A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. 1.17.2 compares numbers with a unit; it
+skipped clock times, and read "5 business days" as 5 days. Upgrade if you use any of them. Entries already stored are
+covered as soon as you do. The library's API is unchanged. oss-0112.
+
+### Fixed (oss-0112)
+- **Clock times are compared:** `9 am`, `9:30 p.m.`, `9 o'clock`, and a time with neither (`9:30`, `17:00`). `9 am`, `9am`,
+  `9.00 am` and `9:00 a.m.` are one time, and `9-11 am` is 9 am and 11 am. `5 pm` and `17:00` are not matched to each
+  other: they only miss.
+- **Business or working days, hours, weeks, months and minutes are units of their own:** an answer about 5 days never
+  answers a question about 5 business days, nor the other way round.
+- **What it costs:** an answer that leaves out the question's time, or names only another ("Is the desk open at 5pm?" answered
+  "It closes at 7pm"), is not stored.
+- **Not compared:** `noon`, `midnight`, "9 in the morning", time zones, the order of two times and which pair up, weekdays,
+  a time inside a timestamp, and numbers with no unit (Windows 10 and 11).
+- The rule is Sulci Cloud's (sulci-platform 0783); the parity fixture is regenerated from it. `Cache.get` and `cached_call`
+  have no identifier guard; pass `accept=` to `Cache.get` to add one.
+
 ## [1.17.2] — 2026-12-25 — a cached answer about one quantity never answers a question about another
 
 A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. Through 1.17.1 they could serve an answer

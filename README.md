@@ -318,8 +318,8 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
   `top_p`, `seed` or `max_tokens`), besides the model. A request with neither keeps the key it had in 1.9.0.
 - **Never stored** (`miss-uncacheable`): refusals, an answer naming other identifiers than the question (an E42 answer
   never answers E24; since 1.15.0 the term `2FA` is not an identifier), an answer that
-  doesn't give the question's quantities (one about 1,000 mg never answers 2,000 mg; since 1.17.2),
-  and an answer carrying personal details. A hit that names others is turned away too.
+  doesn't give the question's quantities (one about 1,000 mg never answers 2,000 mg; since 1.17.2) or its clock times
+  (9 am is not 11 am; since 1.17.3), and an answer carrying personal details. A hit that names others is turned away too.
 
 Scope a lookup with headers: `x-sulci-user-id` for one end user's answers (the proxy builds its `Cache` with
 `personalized=True`; a request without the header uses the shared scope, as before), `x-sulci-tenant-id` (local
