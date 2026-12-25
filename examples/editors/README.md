@@ -295,6 +295,10 @@ These are forwarded, and the answer is never stored:
   with a digit count as codes too, so an `IPv4` answer never answers an `IPv6` question. Up to sulci 1.14.0 that
   included `2FA`: an answer that mentions it to a question that doesn't isn't stored. From sulci 1.15.0, `2FA` is
   read as a term, as Sulci Cloud already reads it.
+- **Answers that don't give the question's quantity** (`identifier_guard` too, from the release after sulci 1.17.1). A
+  question about `50 mg`, `$1,200` or `30 days` is only answered from the cache by an answer with exactly that number
+  for the unit, so one about 1,000 mg never answers one about 2,000 mg. An answer that leaves the number out isn't
+  stored.
 
 And this doesn't work through the proxy at all:
 

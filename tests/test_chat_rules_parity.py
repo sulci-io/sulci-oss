@@ -3,13 +3,14 @@
 """oss-0086: sulci.chat_rules decides exactly as Sulci Cloud's hosted chat route does.
 
 tests/fixtures/chat_rules_parity.json holds the gateway's own answers (sulci-platform
-gateway/app/services/chat_rules.py at 9a89268b, 0748) for every string of the comparison corpus the Salesforce package
+gateway/app/services/chat_rules.py at d152f2ed, 0782) for every string of the comparison corpus the Salesforce package
 is already held to (salesforce/sulci-for-salesforce/rules-check: corpus.json, Blueprint B13's 06_test.sql and the
-line-end cases), and for 6,533 question-answer pairs. oss-0101 regenerated it: the same method, run at 744cbb43,
-gives the previous fixture byte for byte. A change to a rule on either side shows up here as a list of the strings
+line-end cases), and for 14,540 question-answer pairs, with every fifth of the 39,000 quantity pairs the ports are held
+to there. oss-0110 regenerated it: the same method, run at 9a89268b's rules, gives the previous fixture byte for byte. A change to a rule on either side shows up here as a list of the strings
 whose answer moved. Regenerate the fixture from the gateway only on purpose, after the gateway's own change is reviewed.
 """
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,27 @@ def test_2fa_is_not_an_identifier_and_other_codes_still_are():
         assert not r.answer_allowed(q, a), (q, a)
     # the fixture carries these cases, so a library that kept 2FA as a code disagrees with the gateway
     assert any(c["s"] == "(2FA)" and c["ids"] == [] for c in FIXTURE["strings"])
+
+
+def test_an_answer_gives_the_questions_quantities():
+    """oss-0110 (the gateway's 0782): 1.17.1 let a 1,000 mg answer through for a 2,000 mg question."""
+    for q, a in (("Is 2,000 mg safe for an adult?", "Yes, 1,000 mg is a usual dose."),
+                 ("Is 50 mg a normal dose?", "Yes, 25 mg is common."), ("Is 2.5mg a normal dose?", "Yes, 0.5mg is low."),
+                 ("Can I return shoes after 90 days?", "Yes, within 30 days."),
+                 ("Is a $5,200 laptop covered?", "A $1,200 laptop is covered."), ("Is 50 mg a normal dose?", "Yes.")):
+        assert r.ids(q) == r.ids(a) and not r.answer_allowed(q, a), (q, a)
+    for q, a in (("Can I upload a 5 GB file?", "Yes, a 5GB file is fine."), ("How do I claim?", "Report it within 7 days."),
+                 ("How long do I bake at 90 \u00b0C?", "Bake for 45 minutes at 90\u00b0C.")):
+        assert r.answer_allowed(q, a), (q, a)
+    # the fixture carries these cases: the rule without quantities disagrees with the gateway
+    assert sum((r.ids(p["q"]) == r.ids(p["a"])) != p["allowed"] for p in FIXTURE["pairs"]) > 1000
+
+
+def test_a_long_answer_is_read_quickly():
+    for piece in ("5 ", "five ", "5,", "a", " ", "5 GB ", "half a ", "a.5"):
+        t = time.perf_counter()
+        r.quantities(piece * (100_000 // len(piece)))
+        assert time.perf_counter() - t < 5, piece
 
 
 def test_a_rule_change_would_be_caught():

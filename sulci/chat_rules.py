@@ -12,6 +12,7 @@ the chat completions API page lists them, and the Salesforce blueprint B8 ships 
   router_blocks()   one person's record, right now, or personal details: answered by the model, never cached
   ids() / answer_allowed()
                     B8's identifier guard: an answer may answer a question only if it names exactly its identifiers
+                    and gives its quantities ("50 mg", "$1,200", "30 days"), unit by unit (oss-0110)
   followup_words()  B8's follow-up words, with the "In one sentence, what is a …" allow-list (F19)
   is_refusal()      refusals are never stored
   scope_fingerprint()
@@ -76,6 +77,73 @@ NOT_IDS = frozenset({"AM", "PM", "H", "HR", "HRS", "ST", "ND", "RD", "TH", "S", 
 #: code. An answer that said "(2FA)" for a question that did not was never stored. Only 2FA: 3D/2D, 4G/5G, IPv4/IPv6
 #: and 720p/1080p stay identifiers, because there the digit is the meaning and an embedding barely sees it.
 PRODUCT_NAMES = re.compile(r"\b(?:microsoft|office|windows|dynamics)[ -]?365\b|\b[mo]365\b|\b2fas?\b", _F)
+
+#: oss-0110 (the gateway's 0782): quantities, a number with a unit or a currency sign. ids() skips a bare number under
+#: three digits and breaks numbers at commas and points, so "50 mg" named nothing, "1,000 mg" and "2,000 mg" both "0", and
+#: "0.5mg" and "2.5mg" both "5MG": a 1,000 mg answer could be served to a 2,000 mg question (0.986 with MiniLM).
+#: The pattern reads _tidy() text from left to right: either a number phrase (digits, fractions and number words, with what
+#: joins them: "1,000", "20 to 25", "1 1/2", "five hundred") with what follows it, or a whole word, which is skipped, so a
+#: number inside a word ("E42", "v1.5") is never a quantity. Groups: minus, currency, minus, number, the next word,
+#: "/kg/day". No lookbehind (ServiceNow's JavaScript, B9, has none), and every repeated group is bounded: Java, so Apex,
+#: recurses on one, and a long column of numbers overflowed its stack (review, 12-24). The ports carry this pattern and
+#: UNITS character for character.
+QUANTITY = re.compile(
+    r"(-|(?:minus|negative)[ \u00a0])?"
+    r"(?:([$€£¥₹]|(?:usd|eur|gbp|cad|aud)(?![a-z0-9_]))[ \u00a0]?)?"
+    r"(-|(?:minus|negative)[ \u00a0])?"
+    r"("
+    r"(?:\d+(?:(?:[.,':]|\u00a0(?=\d{3}(?!\d)))\d+){0,8}[¼½¾⅓⅔⅛⅜⅝⅞]?\+?|\.\d+|[¼½¾⅓⅔⅛⅜⅝⅞]|(?:zero|one|two"
+    r"|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
+    r"|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million"
+    r"|billion|trillion|dozen|half(?: of an?| of| an?)?|quarters?(?: of an?| of)?|thirds(?: of an?| of)?"
+    r"|third of(?: an?)?)(?![a-z0-9_]))"
+    r"(?:(?:[ \u00a0]{1,3}(?:[-~/x*±,]|(?:to|up to|through|thru|by|and a|and|or)(?=[ \u00a0]))?|[-~/x*±]|,(?=[ \u00a0]))"
+    r"[ \u00a0]{0,3}(?:-|(?:minus|negative)[ \u00a0])?"
+    r"(?:\d+(?:(?:[.,':]|\u00a0(?=\d{3}(?!\d)))\d+){0,8}[¼½¾⅓⅔⅛⅜⅝⅞]?\+?|\.\d+|[¼½¾⅓⅔⅛⅜⅝⅞]|(?:zero|one|two"
+    r"|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen"
+    r"|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million"
+    r"|billion|trillion|dozen|half(?: of an?| of| an?)?|quarters?(?: of an?| of)?|thirds(?: of an?| of)?"
+    r"|third(?: of an?| of)?)(?![a-z0-9_]))"
+    r"){0,8})"
+    r"(?:[ \u00a0)-]{0,3}(?:(?:or more|or less|or fewer|more|plus|extra|additional|consecutive|whole|metric|heaped|level|imperial|business|working|calendar|full|us)[ -])?"
+    r"(%|\x22|[$€£¥₹](?![ \u00a0]?\d)|per[ \u00a0]cent(?![a-z0-9_])"
+    r"|°(?:[ \u00a0]{0,2}[cf](?![a-z0-9_]))?|deg(?:rees?)?\.?[ \u00a0]{1,2}(?:celsius|centigrade|fahrenheit|c|f)(?![a-z0-9_])"
+    r"|fl(?:uid)?\.?[ \u00a0]?(?:oz|ounces?)(?![a-z0-9_])|(?:sq\.?|square|cu\.?|cubic)[ \u00a0][a-z]+(?![a-z0-9_])"
+    r"|(?!(?:per|an?|each|every)[ \u00a0])[a-z]+[²³23]?(?![a-z0-9_])))?"
+    r"((?:(?:[ \u00a0]?/[ \u00a0]?|[ \u00a0]per[ \u00a0]|[ \u00a0](?:an?|each|every)[ \u00a0](?=(?:minute|min|hour|day|night|week|month|year)(?![a-z0-9_])))"
+    r"(?:(?:sq\.?|square|cubic)[ \u00a0])?[a-z]+[²³]?){0,4})"
+    r"|[a-z_]+(?![a-z0-9_])|[a-z_][a-z0-9_]*(?:\.\d[a-z0-9_]*){0,8}",
+    _F)
+#: The words that make the number before them a quantity, and the one name each is compared under: "|word:name|…".
+UNITS = (
+    '|mg:mg|mgs:mg|milligram:mg|milligrams:mg|mcg:mcg|ug:mcg|microgram:mcg|micrograms:mcg|g:g|gm:g|gram:g'
+    '|grams:g|gramme:g|grammes:g|kg:kg|kgs:kg|kilo:kg|kilos:kg|kilogram:kg|kilograms:kg|oz:oz|ounce:oz'
+    '|ounces:oz|lb:lb|lbs:lb|pound:lb|pounds:lb|stone:stone|ton:ton|tons:ton|tonne:tonne|tonnes:tonne|ml:ml'
+    '|cc:ml|millilitre:ml|millilitres:ml|milliliter:ml|milliliters:ml|cl:cl|dl:dl|l:l|litre:l|litres:l'
+    '|liter:l|liters:l|floz:floz|flounce:floz|flounces:floz|fluidoz:floz|fluidounce:floz|fluidounces:floz'
+    '|cup:cup|cups:cup|tbsp:tbsp|tablespoon:tbsp|tablespoons:tbsp|tsp:tsp|teaspoon:tsp|teaspoons:tsp'
+    '|pint:pint|pints:pint|quart:quart|quarts:quart|gal:gal|gallon:gal|gallons:gal|iu:iu|unit:unit'
+    '|units:unit|mmol:mmol|dose:dose|doses:dose|tablet:tablet|tablets:tablet|pill:pill|pills:pill'
+    '|capsule:capsule|capsules:capsule|drop:drop|drops:drop|puff:puff|puffs:puff|sachet:sachet'
+    '|sachets:sachet|°:deg|deg:deg|degree:deg|degrees:deg|°c:C|c:C|degc:C|degreec:C|degreesc:C|celsius:C'
+    '|degcelsius:C|degreecelsius:C|degreescelsius:C|degreecentigrade:C|degreescentigrade:C|°f:F|f:F|degf:F'
+    '|degreef:F|degreesf:F|fahrenheit:F|degfahrenheit:F|degreefahrenheit:F|degreesfahrenheit:F|ms:ms'
+    '|millisecond:ms|milliseconds:ms|s:s|sec:s|secs:s|second:s|seconds:s|min:min|mins:min|minute:min'
+    '|minutes:min|h:h|hr:h|hrs:h|hour:h|hours:h|day:day|days:day|night:night|nights:night|week:week'
+    '|weeks:week|wk:week|wks:week|month:month|months:month|mo:month|mos:month|year:year|years:year|yr:year'
+    '|yrs:year|time:time|times:time|x:time|mm:mm|millimetre:mm|millimetres:mm|millimeter:mm|millimeters:mm'
+    '|cm:cm|centimetre:cm|centimetres:cm|centimeter:cm|centimeters:cm|m:m|metre:m|metres:m|meter:m|meters:m'
+    '|km:km|kms:km|kilometre:km|kilometres:km|kilometer:km|kilometers:km|inch:inch|inches:inch|":inch|ft:ft'
+    '|foot:ft|feet:ft|yard:yard|yards:yard|mile:mile|miles:mile|mi:mile|acre:acre|acres:acre|mph:mph|kph:kph'
+    '|kmh:kph|nm:nm|kb:kb|kilobyte:kb|kilobytes:kb|mb:mb|megabyte:mb|megabytes:mb|gb:gb|gig:gb|gigs:gb'
+    '|gigabyte:gb|gigabytes:gb|tb:tb|terabyte:tb|terabytes:tb|pb:pb|mib:mib|gib:gib|tib:tib|mbit:mbit'
+    '|gbit:gbit|kbps:kbps|mbps:mbps|gbps:gbps|fps:fps|hz:hz|khz:khz|mhz:mhz|ghz:ghz|rpm:rpm|v:v|volt:v'
+    '|volts:v|w:w|watt:w|watts:w|kw:kw|mw:mw|kwh:kwh|amp:amp|amps:amp|ma:ma|mah:mah|ohm:ohm|ohms:ohm|hp:hp'
+    '|db:db|lumen:lumen|lumens:lumen|psi:psi|kpa:kpa|bar:bar|cal:cal|cals:cal|calorie:cal|calories:cal'
+    '|kcal:kcal|%:%|percent:%|k:k|bn:bn|$:$|usd:$|dollar:$|dollars:$|€:€|eur:€|euro:€|euros:€|£:£|gbp:£|¥:¥'
+    '|jpy:¥|yen:¥|₹:₹|inr:₹|rupee:₹|rupees:₹|cad:cad|aud:aud|nzd:nzd|chf:chf|cent:cent|cents:cent|')
+#: Number words _number() writes as digits: "five days" and "5 days" are one quantity.
+SMALL_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
 #: A vague follow-up leans on what was said before ("How do I reset it?", "And for customers?").
 FOLLOWUP = re.compile(
@@ -216,11 +284,103 @@ def ids(text: Optional[str]) -> frozenset:
     return frozenset(out)
 
 
+def _tidy(text: str) -> str:
+    """TEXT with the characters that hide or respell a quantity made plain, for QUANTITY to read: invisible characters and
+    "**" out, line ends to spaces, every wide or thin space to a no-break space, every dash to "-"."""
+    s = re.sub(r"[\u00ad\u200b-\u200d\u2060\ufeff]|\*\*", "", text)
+    s = re.sub(r"[\t\r\n]", " ", s)
+    s = re.sub(r"[\u2000-\u200a\u202f\u3000]", "\u00a0", s)
+    s = re.sub(r"[\u2010-\u2015\u2212]", "-", s)
+    for old, new in (("\u00d7", "x"), ("\u2044", "/"), ("\u00b7", "."), ("\u2019", "'"), ("\u201d", '"'), ("\u00b5", "u"),
+                     ("\u03bc", "u"), ("\u00ba", "\u00b0"), ("\u02da", "\u00b0"), ("\u2103", "\u00b0c"), ("\u2109", "\u00b0f")):
+        s = s.replace(old, new)
+    return s
+
+
+def _number(phrase: str) -> str:
+    """A QUANTITY number phrase in one spelling: "1,000" and "1'000" are "1000"; "0,125" is ".125"; "1.0" is "1"; "20 to
+    25" is "20-25"; "five" is "5". A spelling this does not unify ("1/2" and "½") only turns a hit away. Digits a plain
+    space apart stay apart: "2 500 mg tablets" is not 2,500 mg."""
+    s = re.sub(r"(^|[^0-9.,'])0,(?=[0-9])", r"\1.", phrase.lower())
+    s = re.sub(r"([0-9])[,'\u00a0](?=[0-9]{3}(?![0-9]))", r"\1", s)
+    s = re.sub(r"[ \u00a0]+", " ", s)
+    s = re.sub(r",(?=[0-9])", ".", s)
+    for i, word in enumerate(SMALL_NUMBERS):                             # before the joiners: "six 5" is not "six5"
+        s = re.sub(r"(^|[^a-z])" + word + r"(?![a-z])", rf"\g<1>{i}", s)
+    for word in (" up to ", " through ", " thru ", " to ", " and a ", " and ", " or "):
+        s = s.replace(word, "-")
+    for old, new in (("minus ", "-"), ("negative ", "-"), ("~", "-"), (" -", "-"), ("- ", "-"), (" by ", "x"), ("*", "x"),
+                     (" x", "x"), ("x ", "x"), (" of", ""), (" an", ""), (" a", "")):
+        s = s.replace(old, new)
+    s = re.sub(r"\.0{1,2}(?![0-9.])", "", s)
+    return re.sub(r"(^|[^0-9.])0+(?=[0-9.])", r"\1", s)
+
+
+def _unit(word: Optional[str]) -> str:
+    """The name a unit is compared under ("milligrams" is "mg", "sq ft" and "ft²" are "sq ft"), or "" for a word that is
+    not one."""
+    w = re.sub(r"[ .\u00a0]", "", (word or "").lower())
+
+    def name(x: str) -> str:
+        at = UNITS.find("|" + x + ":") if x else -1
+        return "" if at < 0 else UNITS[at + len(x) + 2:UNITS.index("|", at + 1)]
+
+    found, power = name(w), ""
+    if found or len(w) < 2:
+        return found
+    if w[-1] in "²2³3":
+        power, w = ("sq " if w[-1] in "²2" else "cu "), w[:-1]
+    else:
+        for start, power in (("square", "sq "), ("sq", "sq "), ("cubic", "cu "), ("cu", "cu ")):
+            if w.startswith(start):
+                w = w[len(start):]
+                break
+        else:
+            return ""
+    found = name(w)
+    return power + found if found else ""
+
+
+def quantities(text: Optional[str]) -> dict:
+    """oss-0110: the quantities in a text, {unit: {numbers}}: "take 50 mg or 1,000 mg for 3 days" is
+    {"mg": {"50", "1000"}, "day": {"3"}}. Product names are removed first, as for ids()."""
+    out: dict = {}
+    t = _tidy(PRODUCT_NAMES.sub(" ", text or ""))
+    for m in QUANTITY.finditer(t):
+        if m.group(4) is None:
+            continue                                                     # a word
+        # a hyphen right after a letter, a digit or a sign joins ("10%-20%"); anywhere else it is a minus
+        before = t[m.start() - 1] if m.start() else " "
+        minus = m.group(3) or (m.group(1) and (m.group(1) != "-" or not re.match(r"[a-z0-9%°$€£¥₹]", before, _F)))
+        unit, number = _unit(m.group(5)), ("-" if minus else "") + _number(m.group(4))
+        if m.group(2):
+            number, unit = number + unit, _unit(m.group(2))               # "$5k" is {"$": "5k"}; "usd" is "$"
+        if not unit:
+            continue
+        per = m.group(6).lower().replace("\u00a0", " ")
+        for word in (" per ", " an ", " a ", " each ", " every ", " / ", " /", "/ "):
+            per = per.replace(word, "/")
+        for word in per.split("/")[1:]:
+            unit += "/" + (_unit(word) or word)
+        out.setdefault(unit, set()).add(number)
+    return out
+
+
 def answer_allowed(question: str, answer: str) -> bool:
     """B8's rule exactly: an answer may answer a question only if it names EXACTLY the question's identifiers.
     Equality, not "names nothing extra": an E42 answer that names no code must still not answer "error E24?"
-    (D6 design §15, review finding 2)."""
-    return ids(answer) == ids(question)
+    (D6 design §15, review finding 2).
+
+    oss-0110: and, for each unit the question gives a quantity in, exactly the question's numbers. A 1,000 mg answer never
+    answers "is 2,000 mg safe?", nor does one that gives no milligrams. Units the question does not use are free: "bake
+    for 45 minutes at 90 °C" may answer "how long at 90°C?". This only ever refuses more than the identifiers did."""
+    if ids(answer) != ids(question):
+        return False
+    asked = quantities(question)
+    if not asked:
+        return True
+    given = quantities(answer)
+    return all(given.get(unit) == numbers for unit, numbers in asked.items())
 
 
 def is_refusal(text: Optional[str]) -> bool:

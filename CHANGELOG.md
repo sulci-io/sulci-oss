@@ -8,6 +8,18 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed (oss-0110)
+- **A cached answer about one quantity no longer answers a question about another.** The identifier guard skipped numbers
+  under three digits and broke numbers at commas and points, so an answer about 1,000 mg could be served to a question
+  about 2,000 mg (similarity 0.986 with MiniLM), and likewise 25 and 50 mg, 30 and 90 days, 5 and 50 GB, $1,200 and $5,200.
+  `sulci.chat_rules.answer_allowed` now also compares quantities, numbers with a unit or a currency sign: for each unit the
+  question uses, the answer must give exactly the question's numbers. It only adds refusals (`identifier_guard`), and it
+  runs on every hit, so entries already stored are covered. An answer that leaves the question's quantity out is no longer
+  stored. The rule is Sulci Cloud's (sulci-platform 0782); the parity fixture is regenerated from it.
+  - **Where:** `sulci-proxy`, and the LangChain, LlamaIndex and LiteLLM chat adapters. `Cache.get` and `cached_call` have
+    no identifier guard, before or after this; pass `accept=` to `Cache.get` to add one.
+  - **Not compared:** numbers with no unit (Windows 10 and 11) and clock times.
+
 ## [1.17.1] — 2026-12-24 — sulci-proxy stores answers streamed to the OpenAI SDK
 
 A fix for `sulci-proxy`. With 1.16.0 and 1.17.0, answers streamed to the OpenAI SDK from a real provider were usually not
