@@ -3,10 +3,11 @@
 """oss-0086: sulci.chat_rules decides exactly as Sulci Cloud's hosted chat route does.
 
 tests/fixtures/chat_rules_parity.json holds the gateway's own answers (sulci-platform
-gateway/app/services/chat_rules.py at d152f2ed, 0782) for every string of the comparison corpus the Salesforce package
+gateway/app/services/chat_rules.py at a5888bb6, 0783) for every string of the comparison corpus the Salesforce package
 is already held to (salesforce/sulci-for-salesforce/rules-check: corpus.json, Blueprint B13's 06_test.sql and the
-line-end cases), and for 14,540 question-answer pairs, with every fifth of the 39,000 quantity pairs the ports are held
-to there. oss-0110 regenerated it: the same method, run at 9a89268b's rules, gives the previous fixture byte for byte. A change to a rule on either side shows up here as a list of the strings
+line-end cases), and for 13,745 question-answer pairs, with every tenth of the 70,000 quantity pairs the ports are held
+to there. oss-0112 regenerated it: the same method, run at d152f2ed's rules, gives the previous fixture byte for byte.
+A change to a rule on either side shows up here as a list of the strings
 whose answer moved. Regenerate the fixture from the gateway only on purpose, after the gateway's own change is reviewed.
 """
 import json
@@ -71,8 +72,20 @@ def test_an_answer_gives_the_questions_quantities():
     assert sum((r.ids(p["q"]) == r.ids(p["a"])) != p["allowed"] for p in FIXTURE["pairs"]) > 1000
 
 
+def test_clock_times_and_business_days_are_quantities():
+    """oss-0112 (the gateway's 0783): 1.17.2 let an 11 am answer through for a 9 am question."""
+    for q, a in (("Are you open at 9 am?", "We open at 11 am."), ("Is there a 9:30 train?", "Yes, at 10:30."),
+                 ("Is it nine thirty am?", "It is nine fifteen am."), ("Does it take 5 business days?", "It takes 5 days."),
+                 ("Does it take 5 days?", "Yes, 5 work days."), ("Are you open at 9 am?", "Yes.")):
+        assert r.ids(q) == r.ids(a) and not r.answer_allowed(q, a), (q, a)
+    for q, a in (("Are you open at 9 am?", "Yes, from 9:00 a.m. to 5 p.m."), ("Is chat open 9-11 am?", "Yes, 9 am to 11 am."),
+                 ("Does it take 5 business days?", "Yes, five working days."), ("When do you open?", "We open at 9 am."),
+                 ("I'm 17 am I allowed to drive?", "Yes, at 17 you can.")):
+        assert r.answer_allowed(q, a), (q, a)
+
+
 def test_a_long_answer_is_read_quickly():
-    for piece in ("5 ", "five ", "5,", "a", " ", "5 GB ", "half a ", "a.5"):
+    for piece in ("9 am ", "9:30-", "5 business ", "5 ", "five ", "5,", "a", " ", "5 GB ", "half a ", "a.5"):
         t = time.perf_counter()
         r.quantities(piece * (100_000 // len(piece)))
         assert time.perf_counter() - t < 5, piece

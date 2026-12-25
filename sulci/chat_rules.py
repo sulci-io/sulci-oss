@@ -12,7 +12,7 @@ the chat completions API page lists them, and the Salesforce blueprint B8 ships 
   router_blocks()   one person's record, right now, or personal details: answered by the model, never cached
   ids() / answer_allowed()
                     B8's identifier guard: an answer may answer a question only if it names exactly its identifiers
-                    and gives its quantities ("50 mg", "$1,200", "30 days"), unit by unit (oss-0110)
+                    and gives its quantities ("50 mg", "$1,200", "30 days", "9 am"), unit by unit (oss-0110)
   followup_words()  B8's follow-up words, with the "In one sentence, what is a …" allow-list (F19)
   is_refusal()      refusals are never stored
   scope_fingerprint()
@@ -105,10 +105,12 @@ QUANTITY = re.compile(
     r"|billion|trillion|dozen|half(?: of an?| of| an?)?|quarters?(?: of an?| of)?|thirds(?: of an?| of)?"
     r"|third(?: of an?| of)?)(?![a-z0-9_]))"
     r"){0,8})"
-    r"(?:[ \u00a0)-]{0,3}(?:(?:or more|or less|or fewer|more|plus|extra|additional|consecutive|whole|metric|heaped|level|imperial|business|working|calendar|full|us)[ -])?"
+    r"(?:[ \u00a0)-]{0,3}(?:(?!(?:business|working|work)[ \u00a0-]{1,3}(?:days?|hours?|hrs?|weeks?|wks?|months?|mos?|minutes?|mins?)(?![a-z0-9_]))"
+    r"(?:or more|or less|or fewer|more|plus|extra|additional|consecutive|whole|metric|heaped|level|imperial|business|working|calendar|full|us)[ -])?"
     r"(%|\x22|[$€£¥₹](?![ \u00a0]?\d)|per[ \u00a0]cent(?![a-z0-9_])"
     r"|°(?:[ \u00a0]{0,2}[cf](?![a-z0-9_]))?|deg(?:rees?)?\.?[ \u00a0]{1,2}(?:celsius|centigrade|fahrenheit|c|f)(?![a-z0-9_])"
-    r"|fl(?:uid)?\.?[ \u00a0]?(?:oz|ounces?)(?![a-z0-9_])|(?:sq\.?|square|cu\.?|cubic)[ \u00a0][a-z]+(?![a-z0-9_])"
+    r"|(?:business|working|work)[ \u00a0-]{1,3}(?:days?|hours?|hrs?|weeks?|wks?|months?|mos?|minutes?|mins?)(?![a-z0-9_])|[ap]\.[ \u00a0]?m\.?(?![a-z0-9_])"
+    r"|o'?[ \u00a0]?clock(?![a-z0-9_])|fl(?:uid)?\.?[ \u00a0]?(?:oz|ounces?)(?![a-z0-9_])|(?:sq\.?|square|cu\.?|cubic)[ \u00a0][a-z]+(?![a-z0-9_])"
     r"|(?!(?:per|an?|each|every)[ \u00a0])[a-z]+[²³23]?(?![a-z0-9_])))?"
     r"((?:(?:[ \u00a0]?/[ \u00a0]?|[ \u00a0]per[ \u00a0]|[ \u00a0](?:an?|each|every)[ \u00a0](?=(?:minute|min|hour|day|night|week|month|year)(?![a-z0-9_])))"
     r"(?:(?:sq\.?|square|cubic)[ \u00a0])?[a-z]+[²³]?){0,4})"
@@ -141,7 +143,21 @@ UNITS = (
     '|volts:v|w:w|watt:w|watts:w|kw:kw|mw:mw|kwh:kwh|amp:amp|amps:amp|ma:ma|mah:mah|ohm:ohm|ohms:ohm|hp:hp'
     '|db:db|lumen:lumen|lumens:lumen|psi:psi|kpa:kpa|bar:bar|cal:cal|cals:cal|calorie:cal|calories:cal'
     '|kcal:kcal|%:%|percent:%|k:k|bn:bn|$:$|usd:$|dollar:$|dollars:$|€:€|eur:€|euro:€|euros:€|£:£|gbp:£|¥:¥'
-    '|jpy:¥|yen:¥|₹:₹|inr:₹|rupee:₹|rupees:₹|cad:cad|aud:aud|nzd:nzd|chf:chf|cent:cent|cents:cent|')
+    '|jpy:¥|yen:¥|₹:₹|inr:₹|rupee:₹|rupees:₹|cad:cad|aud:aud|nzd:nzd|chf:chf|cent:cent|cents:cent|am:am|pm:pm|oclock:oclock'
+    '|businessday:bday|businessdays:bday|workingday:bday|workingdays:bday|workday:bday|workdays:bday'
+    '|businesshour:bh|businesshours:bh|workinghour:bh|workinghours:bh|workhour:bh|workhours:bh|businesshr:bh'
+    '|businesshrs:bh|workinghr:bh|workinghrs:bh|workhr:bh|workhrs:bh|businessweek:bweek|businessweeks:bweek'
+    '|workingweek:bweek|workingweeks:bweek|workweek:bweek|workweeks:bweek|businesswk:bweek|businesswks:bweek'
+    '|workingwk:bweek|workingwks:bweek|workwk:bweek|workwks:bweek|businessmonth:bmonth|businessmonths:bmonth'
+    '|workingmonth:bmonth|workingmonths:bmonth|workmonth:bmonth|workmonths:bmonth|businessmo:bmonth'
+    '|businessmos:bmonth|workingmo:bmonth|workingmos:bmonth|workmo:bmonth|workmos:bmonth|businessminute:bmin'
+    '|businessminutes:bmin|workingminute:bmin|workingminutes:bmin|workminute:bmin|workminutes:bmin'
+    '|businessmin:bmin|businessmins:bmin|workingmin:bmin|workingmins:bmin|workmin:bmin|workmins:bmin|')
+#: oss-0112 (the gateway's 0783): clock times are compared too. "9 am" and "9:30 p.m." have the units am and pm; "9 o'clock" and a
+#: time with neither ("09:30", "17:00:00") have units of their own. "5 pm" and "17:00" are not matched: they only miss.
+#: This finds a bare time in a QUANTITY number phrase. A ratio written like one ("1:10") is compared like one.
+CLOCK = re.compile(r"(^|[^0-9:.,])[0-2]?[0-9]:[0-5][0-9](:[0-5][0-9])?($|[^0-9:.])", re.ASCII)
+CLOCK_UNITS = frozenset({"am", "pm", "oclock", "clock"})
 #: Number words _number() writes as digits: "five days" and "5 days" are one quantity.
 SMALL_NUMBERS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
@@ -319,7 +335,7 @@ def _number(phrase: str) -> str:
 def _unit(word: Optional[str]) -> str:
     """The name a unit is compared under ("milligrams" is "mg", "sq ft" and "ft²" are "sq ft"), or "" for a word that is
     not one."""
-    w = re.sub(r"[ .\u00a0]", "", (word or "").lower())
+    w = re.sub(r"[ .'\u00a0-]", "", (word or "").lower())
 
     def name(x: str) -> str:
         at = UNITS.find("|" + x + ":") if x else -1
@@ -341,6 +357,16 @@ def _unit(word: Optional[str]) -> str:
     return power + found if found else ""
 
 
+def _clock_time(part: str, half: bool) -> str:
+    """One clock time in one spelling: "9:00" and "9.00" are "9", "9.05" is "9:5". A bare number that is no hour is "":
+    am and pm (HALF) stop at 12, so "I'm 17 am I allowed" names no time. Anything else stays as written, so "nine thirty"
+    is not "nine fifteen"."""
+    s = re.sub(r"(:0)+$", "", re.sub(r"[.:]0?(?=[0-9])", ":", part))
+    if re.match(r"(1[0-2]|[0-9])(:[0-9]{1,2}){0,2}$" if half else r"[0-2]?[0-9](:[0-9]{1,2}){0,2}$", s):
+        return s
+    return "" if re.match(r"[0-9]*$", part) else part
+
+
 def quantities(text: Optional[str]) -> dict:
     """oss-0110: the quantities in a text, {unit: {numbers}}: "take 50 mg or 1,000 mg for 3 days" is
     {"mg": {"50", "1000"}, "day": {"3"}}. Product names are removed first, as for ids()."""
@@ -354,7 +380,17 @@ def quantities(text: Optional[str]) -> dict:
         minus = m.group(3) or (m.group(1) and (m.group(1) != "-" or not re.match(r"[a-z0-9%°$€£¥₹]", before, _F)))
         unit, number = _unit(m.group(5)), ("-" if minus else "") + _number(m.group(4))
         if m.group(2):
-            number, unit = number + unit, _unit(m.group(2))               # "$5k" is {"$": "5k"}; "usd" is "$"
+            # "$5k" is {"$": "5k"}; "usd" is "$"; "$500 am I taxed" is $500
+            number, unit = number + ("" if unit in CLOCK_UNITS else unit), _unit(m.group(2))
+        elif unit in ("", "inch") and CLOCK.search(m.group(4)):           # inch: the closing quote of "9:30"
+            unit = "clock"
+        if unit in CLOCK_UNITS:
+            # "9-11 am" is 9 am and 11 am; "9 am every day" is 9 am
+            for part in re.split(r"-|/|, ?", number):
+                time = _clock_time(part, unit in ("am", "pm"))
+                if time:
+                    out.setdefault(unit, set()).add(time)
+            continue
         if not unit:
             continue
         per = m.group(6).lower().replace("\u00a0", " ")

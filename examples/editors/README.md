@@ -298,7 +298,7 @@ These are forwarded, and the answer is never stored:
 - **Answers that don't give the question's quantity** (`identifier_guard` too, from sulci 1.17.2). A
   question about `50 mg`, `$1,200` or `30 days` is only answered from the cache by an answer with exactly that number
   for the unit, so one about 1,000 mg never answers one about 2,000 mg. An answer that leaves the number out isn't
-  stored.
+  stored. From sulci 1.17.3 clock times count too (`9 am` is not `11 am`), and `5 business days` is not `5 days`.
 
 And this doesn't work through the proxy at all:
 
