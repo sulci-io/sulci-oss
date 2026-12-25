@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.17.2] — 2026-12-25 — a cached answer about one quantity never answers a question about another
+
+A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. Through 1.17.1 they could serve an answer
+about 1,000 mg to a question about 2,000 mg. Upgrade if you use any of them. Entries already stored are covered as soon as
+you do. The library's API is unchanged. oss-0110; the release is
+oss-0111.
+
 ### Fixed (oss-0110)
 - **A cached answer about one quantity no longer answers a question about another.** The identifier guard skipped numbers
   under three digits and broke numbers at commas and points, so an answer about 1,000 mg could be served to a question
