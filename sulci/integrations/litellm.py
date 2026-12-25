@@ -57,7 +57,8 @@ Conversations, system prompts and users (1.11.0, oss-0088): a chat call (``messa
     1.10.0. Without a session only a conversation's first question is looked up or stored; follow-up words,
     questions about one record or right now, personal details anywhere in the request, offered tools, ``n`` > 1 and
     streams never touch the cache; the system prompt is part of the scope (on ``backend="sulci"``, which cannot take
-    it into the key, such a call is not cached); refusals and answers naming other identifiers are never stored.
+    it into the key, such a call is not cached); refusals and answers naming other identifiers are never stored
+    (1.18.0: one that fails only on an amount or a clock time is kept for the same question alone, without a user id).
     ``metadata={"sulci_user_id": ...}`` scopes to one end user (an adapter-built ``Cache`` is ``personalized=True``).
     The Responses-API / embeddings ``input`` path keeps 1.10.0's behaviour.
 
@@ -428,15 +429,20 @@ class SulciLiteLLMCache(BaseCache):
             logger.debug("sulci get_cache: not cached (%s)", reason)
             return None
         try:
-            resp, similarity, _depth = self.sulci.get(prompt, **scope)
+            if kwargs.get("messages"):
+                # oss-0088: B8's identifier guard, E42's answer never answers E24. oss-0113: inside the lookup, so a hit
+                # it turns away counts as a miss, and then an answer kept for this very question.
+                from sulci import _same_question, chat_rules
+
+                def allowed(stored):
+                    text, _tool = _answer(stored)
+                    return not isinstance(text, str) or chat_rules.answer_allowed(prompt, text)
+                resp, similarity, _depth = _same_question.lookup(self.sulci, prompt, allowed, **scope)
+            else:
+                resp, similarity, _depth = self.sulci.get(prompt, **scope)
         except Exception as exc:
             logger.warning("sulci get_cache failed, treating as miss: %s", exc)
             return None
-        if resp is not None and kwargs.get("messages"):
-            from sulci import chat_rules
-            text, _tool = _answer(resp)
-            if isinstance(text, str) and not chat_rules.answer_allowed(prompt, text):
-                resp = None   # oss-0088: B8's identifier guard, E42's answer never answers E24
 
         # LiteLLM's own semantic caches surface the score this way; match it
         # so existing dashboards keep working.
@@ -450,10 +456,11 @@ class SulciLiteLLMCache(BaseCache):
         if prompt is None:
             logger.debug("sulci set_cache: not stored (%s)", reason)
             return
+        own = None
         if kwargs.get("messages"):
             # oss-0088: a tool call, a refusal, an answer naming other identifiers and an answer with personal
             # details are not stored (the proxy's store rules).
-            from sulci import chat_rules
+            from sulci import _same_question, chat_rules
             text, tool_call = _answer(value)
             if tool_call or not isinstance(text, str) or not text.strip():
                 return
@@ -462,8 +469,10 @@ class SulciLiteLLMCache(BaseCache):
             if why:
                 logger.debug("sulci set_cache: not stored (%s)", why)
                 return
-            if chat_rules.is_refusal(text) or not chat_rules.answer_allowed(prompt, text) \
-                    or chat_rules.personal_details(text):
+            may, own = _same_question.how_to_store(
+                self.sulci, prompt, text, tenant_id=scope.get("tenant_id"), user_id=scope.get("user_id"),
+                live=_same_question.searches_the_web(kwargs.get("model"), kwargs))
+            if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
                 return
         try:
             payload = (
@@ -479,7 +488,10 @@ class SulciLiteLLMCache(BaseCache):
             usage = self._usage(value, **kwargs)   # oss-0053
             if usage is not None and accepts_usage(self.sulci.set):
                 extra["usage"] = usage
-            self.sulci.set(prompt, payload, **scope, **extra)
+            if own is None:
+                self.sulci.set(prompt, payload, **scope, **extra)
+            else:                                   # oss-0113: for this question only
+                self.sulci._set(prompt, payload, own_scope=own, **scope, **extra)
         except SulciSessionError as exc:
             logger.warning("sulci set_cache: the conversation turn was not recorded: %s", exc)   # says whether stored (oss-0049)
         except Exception as exc:

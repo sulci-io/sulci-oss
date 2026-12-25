@@ -83,7 +83,8 @@ DESIGN DECISIONS, so they are not re-litigated
    follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
    Follow-up words, questions about one record or right now, personal details anywhere in the request, and requests
    offering tools never touch the cache, streamed or not (decision 1); refusals, answers naming other identifiers or
-   quantities and answers carrying personal details are never stored; a hit naming others is turned away. The system prompt and the
+   quantities and answers carrying personal details are never stored; a hit naming others is turned away. An answer that fails only
+   on an amount or a clock time is kept for the same question alone (oss-0113, 1.18.0). The system prompt and the
    answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
    ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
    ``x-sulci-user-id`` scopes to one end user (a proxy-built Cache is personalized; an injected one that is not
@@ -148,7 +149,7 @@ except ImportError as _px_err:  # pragma: no cover
     ) from _px_err
 
 from sulci import Cache
-from sulci import chat_rules
+from sulci import _same_question, chat_rules
 from sulci._usage import accepts_usage, checked_usage
 from sulci.sessions.errors import SulciSessionError
 from sulci.proxy.streams import StreamReader, anthropic_stream, openai_stream
@@ -698,12 +699,15 @@ def build_app(
                     get_kw["user_id"] = user
                 if can_accept and not managed:
                     # oss-0086: B8's identifier guard inside the lookup, so a turned-away hit counts as a miss.
-                    get_kw["accept"] = lambda response, _sim, _q=prompt: chat_rules.answer_allowed(_q, response)
-                hit, similarity, depth = sulci_cache.get(prompt, **get_kw)
+                    # oss-0113: and an answer kept for this very question may answer it (sulci/_same_question.py).
+                    hit, similarity, depth = _same_question.lookup(
+                        sulci_cache, prompt, lambda response, _q=prompt: chat_rules.answer_allowed(_q, response), **get_kw)
+                else:
+                    hit, similarity, depth = sulci_cache.get(prompt, **get_kw)
             except Exception as exc:
                 logger.warning("sulci lookup failed, forwarding: %s", exc)
                 hit, similarity, depth = None, 0.0, 0
-            if hit is not None and not chat_rules.answer_allowed(prompt, hit):
+            if hit is not None and (managed or not can_accept) and not chat_rules.answer_allowed(prompt, hit):
                 # The managed backend, or a Cache subclass: the guard runs on the returned hit (the gateway has
                 # already counted it as a hit). Forwarded, and the fresh answer stored only if it passes the guard.
                 hit, guard_reason = None, "identifier_guard"
@@ -731,18 +735,21 @@ def build_app(
                 # not finish normally — cut off by max_tokens, a content filter, an unknown ending, or none reported —
                 # checked first, as the hosted route does. A hit is served as finished (stop / end_turn), so only a
                 # finished answer may become one.
-                why_not = None
+                why_not = own = None
                 if text:
                     why_not = chat_rules.finish_blocks(
                         chat_rules.finish_of(payload, "anthropic" if path.endswith("/messages") else "openai"))
                 if text and not why_not:
                     if chat_rules.is_refusal(text):
                         why_not = "refusal"
-                    elif not chat_rules.answer_allowed(prompt, text):
-                        why_not = "identifier_guard"
                     else:
-                        detail = chat_rules.personal_details(text)
-                        why_not = f"answer_{detail}" if detail else None
+                        # oss-0113: an answer the guard turns away only for an amount or a time is stored for this
+                        # question alone, in OWN, a scope only it looks in.
+                        may, own = _same_question.how_to_store(
+                            sulci_cache, prompt, text, tenant_id=tenant, user_id=user,
+                            live=_same_question.searches_the_web(model, body))
+                        detail = chat_rules.personal_details(text) if may else None
+                        why_not = f"answer_{detail}" if detail else None if may else "identifier_guard"
                 if why_not:
                     headers["x-sulci-cache"] = "miss-uncacheable"
                     headers["x-sulci-reason"] = why_not
@@ -768,7 +775,8 @@ def build_app(
                             if user:
                                 kw["user_id"] = user
                             _stored, reason = sulci_cache._set(
-                                prompt, text, tenant_id=tenant, session_id=session, with_reason=True, **kw
+                                prompt, text, tenant_id=tenant, session_id=session, with_reason=True,
+                                own_scope=own, **kw
                             )
                             if reason in _SKIP_LABELS:
                                 headers["x-sulci-cache"] = _SKIP_LABELS[reason]

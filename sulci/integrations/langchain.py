@@ -297,13 +297,17 @@ class SulciCache(BaseCache):
             if key is None:
                 logger.debug("sulci lookup: not cached (%s)", reason)
                 return None
-            response, similarity, depth = cache.get(key, **({"tenant_id": tenant} if tenant else {}))
+            scope = {"tenant_id": tenant} if tenant else {}
+            if key is prompt:
+                response, similarity, depth = cache.get(key, **scope)
+            else:
+                # oss-0088: B8's identifier guard, E42's answer never answers E24. oss-0113: inside the lookup, so a hit
+                # it turns away counts as a miss, and then an answer kept for this very question.
+                from sulci import _same_question, chat_rules
+                response, similarity, depth = _same_question.lookup(
+                    cache, key, lambda r: chat_rules.answer_allowed(key, r), **scope)
             if response is None:
                 return None
-            if key is not prompt:
-                from sulci import chat_rules
-                if not chat_rules.answer_allowed(key, response):
-                    return None   # oss-0088: B8's identifier guard, E42's answer never answers E24
             logger.debug(
                 "sulci HIT  sim=%.3f  depth=%d  prompt=%r",
                 similarity, depth, prompt[:60],
@@ -345,17 +349,23 @@ class SulciCache(BaseCache):
             if why:
                 logger.debug("sulci update: not stored (%s)", why)
                 return
+            scope = {"tenant_id": tenant} if tenant else {}
+            own = None
             if key is not prompt:
                 # oss-0088: a tool call, a refusal, an answer naming other identifiers and an answer with personal
                 # details are not stored (the proxy's store rules).
-                from sulci import chat_rules
+                from sulci import _same_question, chat_rules
                 message = getattr(return_val[0], "message", None)
                 if getattr(message, "tool_calls", None) or not (text or "").strip():
                     return
-                if chat_rules.is_refusal(text) or not chat_rules.answer_allowed(key, text) \
-                        or chat_rules.personal_details(text):
+                may, own = _same_question.how_to_store(
+                    cache, key, text, tenant_id=tenant, live=_same_question.searches_the_web(llm_string))
+                if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
                     return
-            cache.set(key, text, **({"tenant_id": tenant} if tenant else {}))
+            if own is None:
+                cache.set(key, text, **scope)
+            else:                                   # oss-0113: for this question only
+                cache._set(key, text, own_scope=own, **scope)
             logger.debug("sulci SET  prompt=%r", key[:60])
         except Exception:
             logger.warning("sulci update error — skipping store", exc_info=True)
