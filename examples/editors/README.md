@@ -300,6 +300,10 @@ These are forwarded, and the answer is never stored:
   for the unit, so one about 1,000 mg never answers one about 2,000 mg. An answer that leaves the number out isn't
   stored. From sulci 1.17.3 clock times count too (`9 am` is not `11 am`), and `5 business days` is not `5 days`.
 
+  From sulci 1.18.0, an answer that fails only on an amount or a clock time is kept for the same question. A bread recipe
+  that says `450°F` is stored, and served when someone asks that question again, but never to another question. The README lists where this
+  doesn't apply.
+
 And this doesn't work through the proxy at all:
 
 - **OpenAI's Responses API** (`/v1/responses`). The proxy serves `/v1/chat/completions` and `/v1/messages` only. Use

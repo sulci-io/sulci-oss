@@ -344,10 +344,11 @@ class SulciCacheLLM(LLM):
         tenant = {"tenant_id": scope} if scope else {}
 
         try:
-            from sulci import chat_rules
-            resp, sim, depth = self._get_cache().get(key, session_id=session_id, **tenant)
-            if resp is not None and not chat_rules.answer_allowed(key, resp):
-                resp = None   # oss-0086: B8's identifier guard, E42's answer never answers E24
+            # oss-0086: B8's identifier guard, E42's answer never answers E24. oss-0113: inside the lookup, so a hit it
+            # turns away counts as a miss, and then an answer kept for this very question.
+            from sulci import _same_question, chat_rules
+            resp, sim, depth = _same_question.lookup(
+                self._get_cache(), key, lambda r: chat_rules.answer_allowed(key, r), session_id=session_id, **tenant)
             if resp is not None:
                 logger.debug(
                     "sulci HIT  sim=%.3f  depth=%d  key=%r",
@@ -366,13 +367,19 @@ class SulciCacheLLM(LLM):
         result = self.llm.chat(messages, **kwargs)
 
         try:
-            from sulci import chat_rules
-            text = result.message.content or ""
+            from sulci import _same_question, chat_rules
+            text, own = result.message.content or "", None
             # oss-0086: refusals, answers naming other identifiers and answers with personal details are not stored.
-            if text and (chat_rules.is_refusal(text) or not chat_rules.answer_allowed(key, text)
-                         or chat_rules.personal_details(text)):
-                text = ""
             if text:
+                may, own = _same_question.how_to_store(
+                    self._get_cache(), key, text, tenant_id=scope or None, live=_same_question.searches_the_web(
+                        getattr(self.llm, "model", None), kwargs, getattr(self.llm, "additional_kwargs", None)))
+                if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
+                    text = ""
+            if text and own is not None:            # oss-0113: for this question only
+                self._get_cache()._set(key, _with_finish(text, result), session_id=session_id, own_scope=own,
+                                       **extra, **tenant)
+            elif text:
                 self._get_cache().set(key, _with_finish(text, result), session_id=session_id, **extra, **tenant)
                 logger.debug("sulci SET  key=%r", key[:60])
         except SulciSessionError as exc:

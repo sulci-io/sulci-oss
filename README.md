@@ -320,6 +320,11 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
   never answers E24; since 1.15.0 the term `2FA` is not an identifier), an answer that
   doesn't give the question's quantities (one about 1,000 mg never answers 2,000 mg; since 1.17.2) or its clock times
   (9 am is not 11 am; since 1.17.3), and an answer carrying personal details. A hit that names others is turned away too.
+- **Kept for the same question only** (since 1.18.0): an answer that fails the check on codes, quantities and times only on
+  an amount or a clock time, such as a bread recipe that says 450°F, or "Yes" to "Can I upload a 25 MB file?". It is
+  served when the same question is asked again (spacing and most capitals aside), and no other question can find it. Not
+  with `x-sulci-user-id`, not on the managed backend, not for a call that says it searches the web, and not when the
+  question asks for a password or for something to be made up.
 
 Scope a lookup with headers: `x-sulci-user-id` for one end user's answers (the proxy builds its `Cache` with
 `personalized=True`; a request without the header uses the shared scope, as before), `x-sulci-tenant-id` (local

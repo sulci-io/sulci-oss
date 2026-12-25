@@ -8,6 +8,31 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.18.0] — 2026-12-25 — an answer with an amount in it is kept for the question it answered
+
+For `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. A bread recipe that says 450°F was never cached,
+and since 1.17.2 neither was "Yes" to "Can I upload a 25 MB file?". Nothing to change in your code. The library's API is
+unchanged. oss-0113.
+
+### Added (oss-0113)
+- **An answer the identifier guard turns away only for an amount or a clock time is stored for the same question.** It is
+  served when that question is asked again, spacing aside, and capitals aside unless they can carry meaning ("mW to MW" is
+  not "MW to mW"). It is stored in a scope of its own, so no other question's lookup and no plain `Cache.get` finds it,
+  and it hides no other answer. The proxy labels such a call `miss`, not `miss-uncacheable`.
+- **Still never stored:** an answer with a code, or another number of three or more digits, that the question does not have.
+  Nor is an answer kept this way when the question asks for a password or for something to be made up, or when the call
+  says that it searches the web (`web_search_options` and the like, or a model such as `gpt-4o-search-preview` or `sonar`).
+- **Not used:** with a user id (`delete_user` would not find the entry), on the managed backend, in a lookup blended with a
+  conversation, on a custom backend that does not declare `ENFORCES_TENANT_ISOLATION = True`, and for a `Cache` whose `get`
+  or `set` you replaced. There the guard decides alone, as before.
+- **What it costs:** a lookup that finds nothing searches a second, small scope. The question is embedded once. On Redis,
+  which reads every entry in any search, such a lookup takes twice as long.
+
+### Changed (oss-0113)
+- **In the adapters, a hit the identifier guard turns away counts as a miss** in `stats()`, telemetry and events, as it
+  already did in the proxy (with a local backend, and a `Cache` whose `get` you did not replace). It was counted as a hit.
+- The rule is Sulci Cloud's (sulci-platform 0792).
+
 ## [1.17.3] — 2026-12-25 — a cached answer about 9 am never answers a question about 11 am
 
 A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. 1.17.2 compares numbers with a unit; it

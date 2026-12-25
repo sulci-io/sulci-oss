@@ -963,9 +963,10 @@ class Cache:
                          accept=accept)
 
     def _get(self, query, *, threshold=None, tenant_id=None, user_id=None, session_id=None, plan=None,
-             context_threshold=None, record_hit=True, variant=None, accept=None) -> tuple:
+             context_threshold=None, record_hit=True, variant=None, accept=None, own_scope=None) -> tuple:
         """``get``'s body. ``record_hit`` is ``get``'s public keyword since oss-0065 (oss-0049 added it here, for the
-        MCP ``cache_lookup`` tool); call ``get``, not this."""
+        MCP ``cache_lookup`` tool); call ``get``, not this. ``own_scope`` (oss-0113) is a second tenant scope, read when
+        nothing in the first may answer: the answers kept for this question only (sulci/_same_question.py)."""
         # 0.9.3: "global" and "" address the shared scope; refused before anything is read or sent.
         refuse_reserved_scope(tenant_id, user_id, personalized=self.personalized)
         # 1.0.1 (G33): the managed transport sends no tenant_id — refuse it, as delete_user() does, instead of
@@ -1155,28 +1156,18 @@ class Cache:
             # the label, the telemetry and the event are taken against it.
             search_threshold = eff_threshold
             if self._observer is not None:
-                from sulci.observe import Candidate, lookup_floor
+                from sulci.observe import WOULD_HIT, Candidate, lookup_floor
                 observed = Candidate(guard=accept)
                 accept = observed.accept
                 search_threshold = lookup_floor(eff_threshold)
-            if hasattr(self._backend, "search_match"):
-                resp, sim, matched_query = self._backend.search_match(
-                    embedding = vec,
-                    threshold = search_threshold,
-                    tenant_id = tenant_id,
-                    user_id   = user_id if self.personalized else None,
-                    now       = time.time(),
-                    **variant_kw,
-                )
-            else:
-                resp, sim  = self._backend.search(
-                    embedding = vec,
-                    threshold = search_threshold,
-                    tenant_id = tenant_id,
-                    user_id   = user_id if self.personalized else None,
-                    now       = time.time(),
-                    **variant_kw,
-                )
+            def search(tenant, at):
+                kw = dict(embedding=vec, threshold=at, tenant_id=tenant,
+                          user_id=user_id if self.personalized else None, now=time.time(), **variant_kw)
+                if hasattr(self._backend, "search_match"):
+                    return self._backend.search_match(**kw)
+                return (*self._backend.search(**kw), None)
+
+            resp, sim, matched_query = search(tenant_id, search_threshold)
 
         # oss-0064: the caller's check on a candidate hit, BEFORE the turn is recorded, the counters move or the
         # event is emitted, so a hit it turns away is a miss everywhere (billing included), never a hit in one place
@@ -1191,6 +1182,25 @@ class Cache:
             if not ok:
                 refused = True
                 resp, matched_query = None, None
+        # oss-0113: nothing in the lookup's own scope may answer. An answer kept for this very question may
+        # (sulci/_same_question.py): the scope holds no other question's, so its check has been made.
+        # Not for a lookup blended with a conversation (depth > 0): there the words alone are not the question.
+        if own_scope is not None:
+            from sulci._same_question import question_key
+        if own_scope is not None and not self._is_remote_transport and depth == 0 and resp is None and (
+                self._observer is None or observed.label(eff_threshold) != WOULD_HIT):
+            try:
+                kept, kept_sim, kept_query = search(own_scope, eff_threshold)
+                if kept is not None and kept_query is not None and not own_scope.endswith(question_key(kept_query)):
+                    kept = None               # a backend that names the entry it matched: not this question's
+            except Exception as exc:          # noqa: BLE001 - the first search stands: a miss, counted as one
+                _log.warning("sulci.Cache: the search for an answer kept for this question failed (%s)", type(exc).__name__)
+                kept = None
+            if kept is not None and self._observer is not None:
+                observed, sim = Candidate(), kept_sim
+                observed.accept(kept, kept_sim)
+            elif kept is not None:
+                resp, sim, matched_query, refused = kept, kept_sim, kept_query, False
         latency_ms = round((_time.time() - _t0) * 1000, 2)
         if self._observer is not None:
             # 1.5.0 (oss-0070): recorded, never acted on. The lookup is a miss everywhere below.
@@ -1570,12 +1580,14 @@ class Cache:
             raise ValueError(f"{method}(): variant must be 1 to 256 characters, got {len(variant)}")
 
     def _set(self, query, response, *, tenant_id=None, user_id=None, session_id=None, metadata=None, plan=None,
-             standalone=False, usage=None, with_reason=False, variant=None):
+             standalone=False, usage=None, with_reason=False, variant=None, own_scope=None):
         """``set``'s body. oss-0049: returns whether an entry was written — True or False on a self-hosted backend,
         None on the managed one (the gateway decides and the transport does not report it). oss-0051:
         ``with_reason=True`` returns ``(stored, reason)``, reason ``"context_dependent"`` or
         ``"session_unavailable"`` when nothing was stored, else None — the gateway's ``reason`` field. Not public API:
-        the MCP tool and sulci-proxy read it so they can answer truthfully."""
+        the MCP tool and sulci-proxy read it so they can answer truthfully. oss-0113: ``own_scope`` is the tenant scope the
+        entry goes to instead of ``tenant_id``'s (sulci/_same_question.py); the session, the event and an observed lookup
+        still go by ``tenant_id``."""
         skip_reason = None
         # 0.9.3: "global" and "" address the shared scope; refused before anything is written or sent.
         refuse_reserved_scope(tenant_id, user_id, personalized=self.personalized)
@@ -1665,7 +1677,7 @@ class Cache:
                     query     = query,
                     response  = response,
                     embedding = raw_vec,
-                    tenant_id = tenant_id,
+                    tenant_id = tenant_id if own_scope is None else own_scope,
                     user_id   = user_id if self.personalized else None,
                     expires   = expires,
                     metadata  = metadata,
@@ -2192,3 +2204,7 @@ class Cache:
             f"hits={self._stats['hits']}, "
             f"misses={self._stats['misses']})"
         )
+
+
+# oss-0113: the library's own methods, to tell when they have been replaced on the class (sulci/_same_question.py).
+_CACHE_GET, _CACHE_SET = Cache.get, Cache.set
