@@ -304,6 +304,9 @@ These are forwarded, and the answer is never stored:
   that says `450°F` is stored, and served when someone asks that question again, but never to another question. The README lists where this
   doesn't apply.
 
+- **Calls that search the web** (`web_search`, from sulci 1.18.1). The answer is about that moment, so it always comes from
+  the model: `web_search_options`, a search model such as `gpt-4o-search-preview` or `sonar`, and the like.
+
 And this doesn't work through the proxy at all:
 
 - **OpenAI's Responses API** (`/v1/responses`). The proxy serves `/v1/chat/completions` and `/v1/messages` only. Use

@@ -1,5 +1,11 @@
 # Sulci — the measured public API surface
 
+**Measured:** 2026-12-26 against `sulci` **1.18.1** — `check_api_surface.py --show`, its output diffed against the
+same command at `v1.18.0`: only the version banner differs, 93 lines. 1.18.1 stops `sulci-proxy` and the adapters caching
+a call that searches the web, and adds `searches_the_web`, `WEB_FIELDS`, `WEB_MODELS` and `WEB_TOOLS` to
+`sulci.chat_rules`, which the checker does not enumerate; no measured name, signature or default changes. A fix, hence a
+patch release. The 1.18.0 measurement follows.
+
 **Measured:** 2026-12-25 against `sulci` **1.18.0** — `check_api_surface.py --show`, its output diffed against the
 same command at `v1.17.3`: only the version banner differs, 93 lines. 1.18.0 changes which answers `sulci-proxy` and the
 chat adapters store (one that fails the identifier guard only on an amount or a clock time is kept for its own question),

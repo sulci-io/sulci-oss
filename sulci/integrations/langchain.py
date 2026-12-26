@@ -53,6 +53,23 @@ except ImportError as _lc_err:  # pragma: no cover
 _LC_ROLES = {"system": "system", "human": "user", "ai": "assistant", "tool": "tool", "function": "tool"}
 # A request whose model was bound to tools carries them in llm_string's parameters: ('tools', [...]).
 _LC_TOOLS = re.compile(r"\('(?:tools|functions)', \[(?!\])")
+# oss-0114: llm_string is the model's serialized form (JSON, or a repr inside it) and the call's parameters (a repr). These
+# read the model's name in it, and a parameter that makes the provider search the web, in either form.
+_LC_MODEL = re.compile(r"\b\w*(?:model|deployment)\w*['\"]?\s*[:,=]\s*\\?['\"]([^'\"\\]+)", re.IGNORECASE)
+_LC_WEB = re.compile(
+    r"\b(?:web_search_options|enable_search|web_search|search_mode|search_recency_filter|search_domain_filter)['\"]?\s*[:,=]"
+    r"(?!\s*(?:None|null|False|false)\b)"
+    r"|\bsearch_parameters['\"]?\s*[:,=]\s*\{(?![^{}]*['\"]mode['\"]\s*:\s*['\"]off['\"])"
+    r"|\bplugins['\"]?\s*[:,=]\s*\[[^\]]*['\"]id['\"]\s*:\s*['\"]web"
+    r"|['\"]_type['\"]\s*[:,]\s*['\"]perplexity"           # ChatPerplexity names its type here, not its model
+    r"|['\"]type['\"]\s*:\s*['\"][\w:]*(?:web|live|google|browser|x)_?search")
+
+
+def _lc_searches_the_web(llm_string: str) -> bool:
+    """oss-0114: chat_rules.searches_the_web, read from LangChain's ``llm_string``."""
+    from sulci import chat_rules
+    text = llm_string or ""
+    return bool(_LC_WEB.search(text)) or any(chat_rules.searches_the_web(m) for m in _LC_MODEL.findall(text))
 
 
 def _lc_messages(prompt: str) -> Optional[list]:
@@ -261,7 +278,9 @@ class SulciCache(BaseCache):
         a follow-up's words, a question about one record or right now, personal details or a request offering tools,
         and the system prompt is part of the scope (a tenant_id fingerprint locally; on backend="sulci", which cannot
         take it into the key, such a request is not cached). key is None when the cache must not be used. A plain
-        prompt (a completion LLM) keeps 1.10.0's key."""
+        prompt (a completion LLM) keeps 1.10.0's key. oss-0114: neither is cached when the call searches the web."""
+        if _lc_searches_the_web(llm_string):
+            return None, None, "web_search"
         messages = _lc_messages(prompt)
         if messages is None:
             return prompt, None, None
@@ -359,7 +378,7 @@ class SulciCache(BaseCache):
                 if getattr(message, "tool_calls", None) or not (text or "").strip():
                     return
                 may, own = _same_question.how_to_store(
-                    cache, key, text, tenant_id=tenant, live=_same_question.searches_the_web(llm_string))
+                    cache, key, text, tenant_id=tenant)
                 if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
                     return
             if own is None:

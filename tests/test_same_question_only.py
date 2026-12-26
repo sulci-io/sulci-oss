@@ -203,15 +203,6 @@ def test_replaced_methods_still_run(tmp_path, monkeypatch):
     assert S.lookup(c, "Is it open?", lambda r: False)[0] is None
 
 
-@pytest.mark.parametrize("model,params", [
-    ("gpt-4o-search-preview", {}), ("sonar-pro", {}), ("openai/gpt-4o:online", {}), ("m", {"web_search_options": {}}),
-    ("m", {"plugins": [{"id": "web"}]}), ("m", {"search_parameters": {"mode": "on"}}), ("m", {"extra_body": {"enable_search": True}}),
-    ("[('_type', 'x'), ('extra_body', {'plugins': [{'id': 'web'}]})]", {})])
-def test_a_call_that_searches_the_web(model, params):
-    assert S.searches_the_web(model, params)
-    assert not S.searches_the_web("gpt-4o-mini", {"enable_search": False, "temperature": 0}, None)
-
-
 def test_nothing_is_kept_for_a_user_or_a_replaced_cache(tmp_path):
     """delete_user erases by tenant and user, so an entry in another scope would survive it."""
     c = new_cache(tmp_path, personalized=True)
@@ -292,10 +283,8 @@ def test_the_proxys_streams_share_it(proxy):
 
 @pytest.mark.parametrize("q,answer,extra", [
     ("Generate a login code", "OTP: 482913\n\n10 minutes until it expires.", {}),
-    ("Give me a strong password", "Try Xk9mP2vLq7.", {}), (Q, "At 450\u00b0F it shows F21.", {}),
-    ("What is the price of an Apple share?", "One share is $231.50.", {"web_search_options": {}}),
-    ("What is the price of an Apple share?", "One share is $231.50.", {"model": "gpt-4o-search-preview"})])
-def test_the_proxy_still_never_stores_a_code_or_a_live_amount(proxy, q, answer, extra):
+    ("Give me a strong password", "Try Xk9mP2vLq7.", {}), (Q, "At 450\u00b0F it shows F21.", {})])
+def test_the_proxy_still_never_stores_a_code(proxy, q, answer, extra):
     ask, state = proxy()
     for _ in range(2):
         label, _, headers = ask(q, answer, **extra)
@@ -336,8 +325,6 @@ def test_langchain(tmp_path, q, answer, other):
     c.update(p(q), llm, [Generation(text=answer)])
     assert c.lookup(p(q), llm)[0].text == answer and c.lookup(p(other), llm) is None
     assert c._default_cache.get(q)[0] is None
-    c.update(p(other), "[('model', 'gpt-4o-search-preview')]", [Generation(text="It is $1,200.")])
-    assert c.lookup(p(other), llm) is None
 
 
 @pytest.mark.parametrize("q,answer,other", CASES)
@@ -348,9 +335,6 @@ def test_litellm(tmp_path, q, answer, other):
     m = lambda t: [{"role": "user", "content": t}]                                 # noqa: E731
     a.set_cache("k", value, messages=m(q))
     assert a.get_cache("k", messages=m(q)) == value and a.get_cache("k", messages=m(other)) is None
-    a.set_cache("k", {"choices": [{"message": {"content": "It is $1,200."}, "finish_reason": "stop"}]}, messages=m(other),
-                web_search_options={})
-    assert a.get_cache("k", messages=m(other)) is None
 
 
 @pytest.mark.parametrize("q,answer,other", CASES)

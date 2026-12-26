@@ -116,24 +116,6 @@ def may_be_kept(question: str, answer: str) -> bool:
             and ids(_without_amounts(answer)) == ids(_without_amounts(question)))
 
 
-#: Request fields that make a provider look things up: OpenAI, OpenRouter, xAI, Qwen, Perplexity.
-_WEB_FIELDS = ("web_search_options", "plugins", "search_parameters", "enable_search", "web_search", "search_mode",
-               "search_recency_filter", "search_domain_filter")
-_WEB_MODELS = re.compile(r"search|sonar|:online|\bplugins\b", re.IGNORECASE)
-
-
-def searches_the_web(model: Any = None, *params: Any) -> bool:
-    """Whether the provider looks things up for this call, by the model's name or by a field in one of PARAMS (dicts). Its
-    amounts and times are live, so they are not kept. A service that searches without saying so is not recognised."""
-    if _WEB_MODELS.search(str(model or "")):
-        return True
-    for p in params:
-        if isinstance(p, dict) and (any(p.get(f) not in (None, False) for f in _WEB_FIELDS)
-                                    or searches_the_web(None, p.get("extra_body"))):
-            return True
-    return False
-
-
 def own_scope(tenant_id: Optional[str], question: str) -> str:
     """The tenant scope that holds the answers kept for QUESTION beside TENANT_ID's own."""
     key = f"q{question_key(question)}"
@@ -181,11 +163,11 @@ def lookup(cache: Any, question: str, allowed: Callable[[Any], bool], **kw: Any)
 
 
 def how_to_store(cache: Any, question: str, answer: str, *, tenant_id: Optional[str] = None,
-                 user_id: Optional[str] = None, live: bool = False) -> tuple:
+                 user_id: Optional[str] = None) -> tuple:
     """``(may be stored, own scope or None)`` for ANSWER, by the identifier guard: stored for every question, stored for
     QUESTION only (in the scope returned), or not stored."""
     if answer_allowed(question, answer):
         return True, None
-    if not live and supported(cache, user_id) and may_be_kept(question, answer):
+    if supported(cache, user_id) and may_be_kept(question, answer):
         return True, own_scope(tenant_id, question)
     return False, None

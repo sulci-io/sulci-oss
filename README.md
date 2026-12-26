@@ -312,8 +312,11 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
   assistant or tool message before the last question) is answered upstream and not stored (`miss-followup`,
   `not_first_turn`), and so is one whose question leans on what came before ("How do I fix it?", `followup_words`).
 - **Never cached** (`bypass`): questions about one person's record or about right now ("Where is my order?", "status
-  of", "today"), anything carrying an email address, phone or card number (the system prompt included), and
-  requests that offer tools. A streamed request follows the same rules (see below).
+  of", "today"), anything carrying an email address, phone or card number (the system prompt included),
+  requests that offer tools, and calls that search the web (`web_search`, since 1.18.1): a search model
+  (`gpt-4o-search-preview`, `sonar`, `:online`, Groq's `compound`) or a field such as `web_search_options`. A search the
+  request doesn't mention, such as a model behind an alias, can't be recognised. A streamed request follows the same
+  rules (see below).
 - **Part of the key:** the system prompt and answer-shaping settings (`response_format`, `stop`, …; not `temperature`,
   `top_p`, `seed` or `max_tokens`), besides the model. A request with neither keeps the key it had in 1.9.0.
 - **Never stored** (`miss-uncacheable`): refusals, an answer naming other identifiers than the question (an E42 answer
@@ -323,8 +326,8 @@ Because these routes are polled, a successful `GET /calls`, `/stats` or `/health
 - **Kept for the same question only** (since 1.18.0): an answer that fails the check on codes, quantities and times only on
   an amount or a clock time, such as a bread recipe that says 450°F, or "Yes" to "Can I upload a 25 MB file?". It is
   served when the same question is asked again (spacing and most capitals aside), and no other question can find it. Not
-  with `x-sulci-user-id`, not on the managed backend, not for a call that says it searches the web, and not when the
-  question asks for a password or for something to be made up.
+  with `x-sulci-user-id`, not on the managed backend, and not when the question asks for a password or for
+  something to be made up.
 
 Scope a lookup with headers: `x-sulci-user-id` for one end user's answers (the proxy builds its `Cache` with
 `personalized=True`; a request without the header uses the shared scope, as before), `x-sulci-tenant-id` (local
