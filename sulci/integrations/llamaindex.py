@@ -35,7 +35,7 @@ Install:
     # which installs: sulci + llama-index-core
 
 Notes:
-    - complete() and chat() are cached.
+    - complete() and chat() are cached, except for a call that searches the web (1.18.1).
     - stream_complete() and stream_chat() pass through uncached — streaming
       responses are generators and cannot be reliably stored mid-stream.
     - Async methods delegate to sync via run_in_executor — event loop never blocked.
@@ -272,6 +272,17 @@ class SulciCacheLLM(LLM):
             return None, "fingerprint_on_managed"
         return decision.query, f"fp{fp}"
 
+    def _searches_the_web(self, kwargs: dict) -> bool:
+        """oss-0114: whether the wrapped LLM looks things up on the web for this call (sulci.chat_rules): by its model,
+        its own settings, a tool built into it, or the call's arguments. Its answer is about now: never cached."""
+        from sulci import chat_rules
+        llm = self.llm
+        tools = [getattr(llm, "built_in_tool", None)]
+        many = getattr(llm, "built_in_tools", None)
+        return (chat_rules.searches_the_web(getattr(llm, "model", None), kwargs, getattr(llm, "additional_kwargs", None),
+                                            {"tools": tools + (list(many) if isinstance(many, (list, tuple)) else [])})
+                or chat_rules.searches_the_web(getattr(llm, "model_name", None)))
+
     @staticmethod
     def _pop_session_id(kwargs: dict) -> Optional[str]:
         """Extract and remove session_id from kwargs if present."""
@@ -298,6 +309,9 @@ class SulciCacheLLM(LLM):
         """
         session_id = self._pop_session_id(kwargs)
         extra      = self._pop_standalone(kwargs)
+        if self._searches_the_web(kwargs):
+            logger.debug("sulci complete() not cached: web_search")
+            return self.llm.complete(prompt, formatted=formatted, **kwargs)
         try:
             resp, sim, depth = self._get_cache().get(prompt, session_id=session_id)
             if resp is not None:
@@ -336,7 +350,10 @@ class SulciCacheLLM(LLM):
         """
         session_id = self._pop_session_id(kwargs)
         extra      = self._pop_standalone(kwargs)
-        key, scope = self._chat_scope(messages, session_id, bool(extra))
+        if self._searches_the_web(kwargs):
+            key, scope = None, "web_search"
+        else:
+            key, scope = self._chat_scope(messages, session_id, bool(extra))
         if key is None:
             # oss-0086: not a question the cache may answer (scope holds the reason); the LLM answers, nothing is stored.
             logger.debug("sulci chat() not cached: %s", scope)
@@ -372,8 +389,7 @@ class SulciCacheLLM(LLM):
             # oss-0086: refusals, answers naming other identifiers and answers with personal details are not stored.
             if text:
                 may, own = _same_question.how_to_store(
-                    self._get_cache(), key, text, tenant_id=scope or None, live=_same_question.searches_the_web(
-                        getattr(self.llm, "model", None), kwargs, getattr(self.llm, "additional_kwargs", None)))
+                    self._get_cache(), key, text, tenant_id=scope or None)
                 if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
                     text = ""
             if text and own is not None:            # oss-0113: for this question only

@@ -15,6 +15,9 @@ the chat completions API page lists them, and the Salesforce blueprint B8 ships 
                     and gives its quantities ("50 mg", "$1,200", "30 days", "9 am"), unit by unit (oss-0110)
   followup_words()  B8's follow-up words, with the "In one sentence, what is a …" allow-list (F19)
   is_refusal()      refusals are never stored
+  searches_the_web()
+                    oss-0114 (1.18.1): a call whose provider looks things up on the web is never cached (the hosted
+                    route's ``web_search``; wider here, because the library serves any provider)
   scope_fingerprint()
                     everything an answer depends on besides the question and the conversation: the system prompt and
                     the answer-shaping settings (F2 of 2026-10-30)
@@ -506,6 +509,57 @@ def classify(body: dict, *, standalone: bool = False, in_session: bool = False) 
     if not standalone and followup_words(text):   # 0533 (F19): "one" as a number is not a follow-up word
         return Decision(False, MISS_FOLLOWUP, "followup_words")
     return Decision(True, query=text)
+
+
+# ── oss-0114: a call that searches the web ───────────────────────────────────────────────────────────────────────
+
+#: Request fields that make a provider look things up: OpenAI, OpenRouter, xAI, Qwen, Perplexity.
+WEB_FIELDS = ("web_search_options", "plugins", "search_parameters", "enable_search", "web_search", "search_mode",
+              "search_recency_filter", "search_domain_filter")
+#: Models that look things up by themselves: OpenAI's search and deep-research models, Perplexity's Sonar, OpenRouter's
+#: ":online" and Groq's Compound. "research" alone is not "search": nousresearch/hermes-4 looks nothing up.
+WEB_MODELS = re.compile(r"(?<!re)search|deep-?research|sonar|:online\b|(?:^|/)compound(?![a-z])", _F)
+#: Tools the provider runs itself, by type or key ("web_search_preview", "openrouter:web_search", "google_search").
+WEB_TOOLS = re.compile(r"(?:web|live|google|browser|(?<![a-z])x)_?search|web_?fetch", _F)
+#: OpenRouter's plugins that look nothing up. One not listed counts as a search: the worst case is a missed hit.
+_OFFLINE_PLUGINS = frozenset({"file-parser", "response-healing", "moderation", "context-compression"})
+
+
+def _web_tool(tool: Any) -> bool:
+    if hasattr(tool, "model_dump"):
+        try:
+            tool = tool.model_dump(exclude_none=True)
+        except Exception:
+            return False
+    return isinstance(tool, dict) and any(
+        WEB_TOOLS.search(str(x)) for x in (tool.get("type") or "", *tool) if x != "function")
+
+
+def _web_field(name: str, value: Any) -> bool:
+    if value is None or value is False:
+        return False
+    if name == "plugins" and isinstance(value, (list, tuple)):
+        return any(not isinstance(p, dict) or (p.get("id") not in _OFFLINE_PLUGINS and p.get("enabled") is not False)
+                   for p in value)
+    if name == "search_parameters" and isinstance(value, dict):
+        return value.get("mode") != "off"
+    return True
+
+
+def searches_the_web(model: Any = None, *params: Any) -> bool:
+    """oss-0114: whether the provider looks things up on the web for this call, by the model's name, or by a field or a
+    tool in one of PARAMS (request bodies or keyword arguments; an ``extra_body`` inside one is read too). Its answer is
+    about now, so it is never looked up and never stored. A service that searches without the request saying so is not
+    recognised: a model behind an alias or a deployment name, or a search switched on in the provider's own settings."""
+    if WEB_MODELS.search(str(model or "")):
+        return True
+    for p in params:
+        for body in (p, p.get("extra_body") if isinstance(p, dict) else None):
+            if isinstance(body, dict) and (
+                    any(_web_field(f, body.get(f)) for f in WEB_FIELDS)
+                    or isinstance(body.get("tools"), (list, tuple)) and any(_web_tool(t) for t in body["tools"])):
+                return True
+    return False
 
 
 # ── §6.3: the fingerprint ────────────────────────────────────────────────────────────────────────────────────────

@@ -8,6 +8,32 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.18.1] — 2026-12-26 — an answer from a web search is never cached
+
+A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM adapters. When the model searches the web for a call, its
+answer is about that moment: a share price, a score, today's opening hours. Such an answer was stored if it passed the
+usual checks, and served to later questions until it expired. Upgrade if your app uses a model or a setting that searches
+the web. Your code doesn't change, and neither does the library's API. oss-0114.
+
+### Fixed (oss-0114)
+- **A call that searches the web is never looked up and never stored.** The proxy labels it `x-sulci-cache: bypass` with
+  `x-sulci-reason: web_search`, streamed or not. 1.18.0 held back only an amount or a time that failed the identifier
+  check, so "$23.50" could be served again.
+- **How such a call is recognised:** by its model (OpenAI's search and deep-research models, Perplexity's Sonar, OpenRouter's
+  `:online`, Groq's Compound), by a request field (`web_search_options`, `search_parameters`, `enable_search`, OpenRouter's
+  `web` plugin and the like), or by a web-search tool. In the LlamaIndex and LiteLLM adapters that covers `complete()` and
+  Responses calls too.
+- **What is not recognised:** a search the request doesn't mention, such as a model behind an alias or a deployment name, or
+  a search switched on in the provider's own settings. Keep those calls out of the cache yourself.
+- **LiteLLM, sync calls:** LiteLLM gives a sync lookup only the messages and the metadata. A call that searches the web is
+  never stored, but it can be served what another call stored for the same question. Pass `cache={"no-cache": True}`, or
+  use the async call.
+
+### Upgrading
+- With the proxy's default scopes, answers already stored from web searches are not served any more. If your models
+  share a cache (`--share-across-models`, `--backend sulci`, `namespace_by_llm=False`, LiteLLM without `sulci_model`, or
+  LlamaIndex), and one of them searches the web, clear the cache once.
+
 ## [1.18.0] — 2026-12-25 — an answer with an amount in it is kept for the question it answered
 
 For `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM chat adapters. A bread recipe that says 450°F was never cached,

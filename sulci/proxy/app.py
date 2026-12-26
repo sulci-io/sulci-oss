@@ -81,9 +81,9 @@ DESIGN DECISIONS, so they are not re-litigated
    a conversation's first question is looked up or stored: before 1.10.0 a request carrying earlier turns was keyed
    on its last user message alone, so a chat app that only set a base URL could be served another conversation's
    follow-up answer, and a tool loop's final answer was stored under the original question (F1, 2026-10-30).
-   Follow-up words, questions about one record or right now, personal details anywhere in the request, and requests
-   offering tools never touch the cache, streamed or not (decision 1); refusals, answers naming other identifiers or
-   quantities and answers carrying personal details are never stored; a hit naming others is turned away. An answer that fails only
+   Follow-up words, questions about one record or right now, personal details anywhere in the request, requests
+   offering tools and calls that search the web (``web_search``, oss-0114, 1.18.1) never touch the cache, streamed or
+   not (decision 1); refusals, answers naming other identifiers or quantities and answers carrying personal details are never stored; a hit naming others is turned away. An answer that fails only
    on an amount or a clock time is kept for the same question alone (oss-0113, 1.18.0). The system prompt and the
    answer-shaping settings are part of the scope (``tenant::model::fp<16 hex>``, F2) on a local backend; on
    ``--backend sulci``, which refuses ``tenant_id``, such a request is not cached (``fingerprint_on_managed``).
@@ -673,6 +673,8 @@ def build_app(
         # and nothing is stored; x-sulci-cache says which kind and x-sulci-reason why.
         shaped = chat_rules.request_shape(rules_body, api)
         decision = chat_rules.classify(shaped, standalone=_standalone(request), in_session=bool(session))
+        if decision.cacheable and chat_rules.searches_the_web(model, body):
+            decision = chat_rules.Decision(False, chat_rules.BYPASS, "web_search")   # oss-0114: its answer is about now
         fp = chat_rules.scope_fingerprint(shaped)
         if decision.cacheable and fp:
             if managed:
@@ -746,8 +748,7 @@ def build_app(
                         # oss-0113: an answer the guard turns away only for an amount or a time is stored for this
                         # question alone, in OWN, a scope only it looks in.
                         may, own = _same_question.how_to_store(
-                            sulci_cache, prompt, text, tenant_id=tenant, user_id=user,
-                            live=_same_question.searches_the_web(model, body))
+                            sulci_cache, prompt, text, tenant_id=tenant, user_id=user)
                         detail = chat_rules.personal_details(text) if may else None
                         why_not = f"answer_{detail}" if detail else None if may else "identifier_guard"
                 if why_not:

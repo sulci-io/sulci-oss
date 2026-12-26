@@ -59,6 +59,7 @@ Conversations, system prompts and users (1.11.0, oss-0088): a chat call (``messa
     streams never touch the cache; the system prompt is part of the scope (on ``backend="sulci"``, which cannot take
     it into the key, such a call is not cached); refusals and answers naming other identifiers are never stored
     (1.18.0: one that fails only on an amount or a clock time is kept for the same question alone, without a user id).
+    A call that searches the web is never stored (1.18.1; see the note on SYNC lookups below).
     ``metadata={"sulci_user_id": ...}`` scopes to one end user (an adapter-built ``Cache`` is ``personalized=True``).
     The Responses-API / embeddings ``input`` path keeps 1.10.0's behaviour.
 
@@ -67,6 +68,9 @@ Conversations, system prompts and users (1.11.0, oss-0088): a chat call (``messa
     scope uses only what both sides see. Until 1.11.0, ``namespace_by_model`` scoped the store by the model and the
     sync lookup by nothing, and a sync call was never served. The model now comes from
     ``metadata={"sulci_model": ...}``; without it answers are shared across models, and the adapter says so once.
+    For the same reason a sync lookup can't see that a call offers tools or searches the web: such a call is never
+    stored, but it can be served the answer another call stored for the question. The async lookup sees it. For a sync
+    call that searches the web, pass ``cache={"no-cache": True}``.
 
 ⚠️  The `key` argument LiteLLM passes to `get_cache`/`set_cache` is a hash of
     the whole request, so it is useless as a semantic lookup. The prompt
@@ -346,7 +350,13 @@ class SulciLiteLLMCache(BaseCache):
 
     def _scope(self, **kwargs: Any) -> tuple:
         """oss-0088: (key, scope kwargs for Cache.get/set, reason). key is None when the cache must not be used;
-        reason says why. A chat call (``messages``) applies sulci.chat_rules; an ``input`` call keeps 1.10.0's key."""
+        reason says why. A chat call (``messages``) applies sulci.chat_rules; an ``input`` call keeps 1.10.0's key.
+        oss-0114: neither is cached when the call searches the web."""
+        from sulci import chat_rules
+        meta = kwargs.get("metadata")
+        if (chat_rules.searches_the_web(kwargs.get("model"), kwargs)
+                or chat_rules.searches_the_web(meta.get("sulci_model") if isinstance(meta, dict) else None)):
+            return None, {}, "web_search"
         messages = kwargs.get("messages")
         session = self._session(**kwargs)
         if not messages:
@@ -354,7 +364,6 @@ class SulciLiteLLMCache(BaseCache):
             if prompt is None:
                 return None, {}, "no_prompt"
             return prompt, {"tenant_id": self._tenant(**kwargs), "session_id": session}, None
-        from sulci import chat_rules
         msgs = _chat_messages(messages)
         body: dict = {"messages": msgs}
         for field in ("tools", "functions", "n", "stream"):   # seen by the store only; a sync lookup never sees them
@@ -470,8 +479,7 @@ class SulciLiteLLMCache(BaseCache):
                 logger.debug("sulci set_cache: not stored (%s)", why)
                 return
             may, own = _same_question.how_to_store(
-                self.sulci, prompt, text, tenant_id=scope.get("tenant_id"), user_id=scope.get("user_id"),
-                live=_same_question.searches_the_web(kwargs.get("model"), kwargs))
+                self.sulci, prompt, text, tenant_id=scope.get("tenant_id"), user_id=scope.get("user_id"))
             if chat_rules.is_refusal(text) or not may or chat_rules.personal_details(text):
                 return
         try:
