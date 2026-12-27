@@ -84,6 +84,15 @@ def test_clock_times_and_business_days_are_quantities():
         assert r.answer_allowed(q, a), (q, a)
 
 
+def test_a_sign_a_rate_and_a_currency_are_read_whole():
+    """oss-0115: nothing failed when one of these conditions in quantities() was changed."""
+    for text, want in (("-5 \u00b0C", {"C": {"-5"}}), ("5 \u00b0C", {"C": {"5"}}), ("10%-20%", {"%": {"10", "20"}}),
+                       ("$500 am I taxed", {"$": {"500"}}), ("$5k", {"$": {"5k"}}), ("17:00:00", {"clock": {"17"}})):
+        assert r.quantities(text) == want, text
+    assert r.quantities("5 mg/widget") != r.quantities("5 mg/gadget")
+    assert r.quantities("5 mg per kilogram") == r.quantities("5 mg/kg") != r.quantities("5 mg")
+
+
 def test_a_long_answer_is_read_quickly():
     for piece in ("9 am ", "9:30-", "5 business ", "5 ", "five ", "5,", "a", " ", "5 GB ", "half a ", "a.5"):
         t = time.perf_counter()

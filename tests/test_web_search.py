@@ -30,6 +30,7 @@ SEARCHES = [
     ("perplexity/sonar", {}), ("openai/gpt-4o:online", {}), ("groq/compound-mini", {}), ("compound-beta", {}),
     ("m", {"web_search_options": {}}), ("m", {"plugins": [{"id": "web"}]}), ("m", {"plugins": [{"id": "new-one"}]}),
     ("m", {"plugins": [{"id": "response-healing"}, {"id": "web"}]}), ("m", {"search_parameters": {"mode": "auto"}}),
+    ("m", {"plugins": ["web"]}), ("m", {"plugins": {"id": "web"}}), ("m", {"search_parameters": "auto"}),
     ("m", {"search_parameters": {}}), ("m", {"enable_search": True}), ("m", {"extra_body": {"enable_search": True}}),
     ("m", {"search_recency_filter": "day"}), ("m", {"tools": [{"type": "web_search_preview"}]}),
     ("m", {"tools": [{"type": "web_search_20250305", "name": "web_search"}]}), ("m", {"tools": [{"google_search": {}}]}),
@@ -50,6 +51,18 @@ def test_a_call_that_searches_the_web(model, params):
 @pytest.mark.parametrize("model,params", DOES_NOT)
 def test_a_call_that_does_not(model, params):
     assert not searches_the_web(model, params, None, "x")
+
+
+def test_a_tool_that_is_an_object():
+    """oss-0115: LlamaIndex's Google LLM takes its built-in tool as an object, not a dict."""
+    class Tool:
+        def __init__(self, **kw):
+            self.kw = kw
+
+        def model_dump(self, exclude_none=False):
+            return {k: v for k, v in self.kw.items() if v is not None or not exclude_none}
+    assert searches_the_web("m", {"tools": [Tool(google_search={}, code_execution=None)]})
+    assert not searches_the_web("m", {"tools": [Tool(google_search=None, code_execution={}), object(), None]})
 
 
 # ── sulci-proxy ──────────────────────────────────────────────────────────────────────────────────────────────────────

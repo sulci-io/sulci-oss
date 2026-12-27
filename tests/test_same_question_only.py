@@ -6,6 +6,7 @@ The case tables are sulci-platform's (0792, gateway/tests/test_same_question.py)
 import hashlib
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -78,6 +79,22 @@ def test_only_amounts_and_times_are_kept(q, a, kept):
     assert S.may_be_kept(q, a) is kept
 
 
+def test_the_cases_shared_with_sulci_cloud():
+    """oss-0115: sulci-platform's gateway/app/services/same_question.py and this module are two copies of one rule. Both
+    repos hold the same file of cases, so a change on one side alone fails there. sulci-platform writes it."""
+    data = json.loads((Path(__file__).parent / "fixtures" / "same_question_parity.json").read_text(encoding="utf-8"))
+    assert len(data["keys"]) > 1000 and len(data["kept"]) > 3000 and 1000 < sum(k for *_, k in data["kept"]) < 2000
+    assert [q for q, key in data["keys"] if S.question_key(q)[:16] != key] == []
+    assert [(q, a) for q, a, kept in data["kept"] if S.may_be_kept(q, a) is not kept] == []
+
+
+@pytest.mark.parametrize("a,b,same", [("Is it open?", "is it open?", True), ("How do I bake Bread?", "How do I bake bread?", True),
+                                      ("Is Rye nice?", "is rye nice?", True), ("MW or kW?", "mw or kW?", False),
+                                      ("Is plan 5 for IT staff?", "Is Plan 5 for IT staff?", False)])
+def test_which_capitals_count(a, b, same):
+    assert (S.question_key(a) == S.question_key(b)) is same
+
+
 # ── the cache ────────────────────────────────────────────────────────────────────────────────────────────────────────
 def test_a_kept_answer_is_in_a_scope_only_its_question_reads(tmp_path):
     c = new_cache(tmp_path)
@@ -99,6 +116,25 @@ def test_the_other_local_backends_keep_it_apart_too(tmp_path, backend, module):
     c._set(Q, A, own_scope=S.own_scope(None, Q))
     assert c.get(Q)[0] is None and S.lookup(c, NEAR, lambda r: True)[0] is None
     assert S.lookup(c, Q, lambda r: True)[0] == A
+
+
+def test_which_answers_get_a_scope_of_their_own(tmp_path):
+    """oss-0115: nothing failed when one of these conditions was changed."""
+    assert S.own_scope(None, Q) == f"q{S.question_key(Q)}" and S.own_scope("t", Q) == f"t::q{S.question_key(Q)}"
+    c = new_cache(tmp_path)
+    assert S.how_to_store(c, Q, "In a hot oven.") == (True, None), "an answer the guard lets through is for every question"
+    assert S.how_to_store(c, Q, A, tenant_id="t") == (True, S.own_scope("t", Q))
+
+    class Own(Cache):
+        def set(self, *a, **kw):
+            return super().set(*a, **kw)
+    mine = Own(backend="sqlite", db_path=str(tmp_path / "own"), embedding_model=Same(), telemetry=False)
+    assert S.how_to_store(mine, Q, A) == (False, None), "a set of the caller's own does not know the scope"
+    replaced = new_cache(tmp_path)
+    replaced.set = lambda *a, **kw: None
+    assert S.how_to_store(replaced, Q, A) == (False, None)
+    c._is_remote_transport = True
+    assert S.how_to_store(c, Q, A) == (False, None), "nor does the managed backend"
 
 
 def test_it_hides_no_other_answer_and_the_events_name_the_callers_scope(tmp_path):
