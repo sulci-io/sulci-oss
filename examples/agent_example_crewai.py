@@ -1,7 +1,7 @@
 """
 examples/agent_example_crewai.py
 =================================
-Sulci + CrewAI — agent cost-saving demo.
+Sulci Cache + CrewAI — an agent demo.
 
 One of several "agent_example_*" flavors. Each demonstrates Sulci
 wrapping a different agent framework's LLM dispatch. The integration
@@ -11,18 +11,14 @@ routes through `cache.cached_call(query, llm_fn)` for frameworks that
 don't, like CrewAI.
 
 Companion examples:
-    agent_example_langgraph.py    ← LangChain global cache pattern
+    how-to/langchain-langgraph/   ← LangChain global cache pattern (LangGraph too)
     agent_example_crewai.py       ← you are here  (BaseLLM subclass pattern)
-    agent_example_autogen.py      ← (planned)
 
 Demonstrates Sulci wrapping a CrewAI Crew with 2 agents (researcher,
-writer) collaborating on the same task across 3 runs. Watch the
-cache hit rate climb as Sulci dedupes the Crew's structurally
-repetitive planner/reasoner LLM calls:
-
-    Run 1 (cold cache):    ~5-20% hit rate — Crew's first pass
-    Run 2 (warm cache):   ~70-90% hit rate — same Crew, same task
-    Run 3 (hot cache):    ~85-95% hit rate — near-full dedupe
+writer) on the same task, run 3 times. Each run prints how many of
+the Crew's LLM calls went to the model and how many were answered
+from the cache. What you see depends on the model and the task: the
+numbers this prints are from your run, not a benchmark.
 
 CrewAI is the second framework Sulci demonstrates against and it's
 structurally different from LangGraph: CrewAI doesn't ride on
@@ -32,14 +28,8 @@ between the Crew and the underlying LLM transport. This same pattern
 works for any agent framework with a pluggable LLM interface
 (AutoGen, LlamaIndex agents, hand-rolled ReAct, etc.).
 
-Why this matters in production: a single CrewAI task typically fires
-10-40 LLM calls (each agent's planning + tool-call decisions + the
-delegation messages between agents). At $0.003-0.015/call against
-frontier models, a multi-agent workflow run by 100 concurrent users
-can rack up $30-200/hour. With 80%+ semantic dedupe on the structural
-calls (planners, role prompts, delegation handshakes), that drops
-4-5×. The agent overhead disappears; only the semantically-novel
-reasoning steps still cost real money.
+How much a cache helps a Crew depends on how often its calls repeat.
+Measure it on your own tasks before relying on it.
 
 Requirements:
     pip install "sulci[sqlite]" crewai
@@ -63,7 +53,8 @@ What this demonstrates:
        with standalone=True: each prompt carries its own state (since
        1.1.1 a follow-up in a session is otherwise not stored).
 
-    3. Cumulative cost savings via `cache.stats()` — saved_cost is
+    3. `cache.stats()` also has saved_cost (not printed here: set
+       COST_PER_CALL to your own price to use it). It is
        populated because the Cache below is constructed with
        `cost_per_call=COST_PER_CALL` (issue #88: an unconfigured Cache
        falls back to sulci's own default of $0.005, which is NOT what the
@@ -84,8 +75,7 @@ What this demonstrates:
 The Crew itself is intentionally small — 2 agents, 1 sequential task
 chain — so the focus stays on cache behavior, not on prompt
 engineering or tool-use mechanics. Real production Crews have more
-agents, tool-using nodes, and reflection steps; the cache savings
-scale proportionally because more structural calls = more dedupe.
+agents, tool-using nodes, and reflection steps.
 """
 import os, sys, time, tempfile, hashlib
 from typing import Any
@@ -256,7 +246,7 @@ else:
             # but multi-sentence so the writer agent has something to compress.
             return (f"[Mock {h}] Three key points: "
                     f"first, semantic caching dedupes LLM calls by meaning. "
-                    f"Second, it cuts inference costs significantly. "
+                    f"Second, it can answer a reworded question from the cache. "
                     f"Third, context-aware blending makes it safe for agents.")
 
         def supports_function_calling(self): return False
@@ -340,7 +330,6 @@ def run_task(task_topic: str, run_num: int) -> dict:
     print(f"   Cache misses (LLM calls)  : {misses}")
     print(f"   Hit rate                  : {cached_llm.run_hit_rate:.0%}")
     print(f"   Wall time                 : {elapsed:.1f}s")
-    print(f"   Cost saved (vs ${COST_PER_CALL}/call): ${hits * COST_PER_CALL:.3f}")
 
     # Truncated preview of the Crew output for visual confirmation
     output_str = str(result)[:140].replace("\n", " ")
@@ -350,7 +339,7 @@ def run_task(task_topic: str, run_num: int) -> dict:
 
 
 def main():
-    print("◈ Sulci + CrewAI — agent cost-saving demo")
+    print("◈ Sulci Cache + CrewAI — an agent demo")
     print("─" * 64)
     print(f"  LLM   : {_llm_label}")
     print(f"  Cache : SQLite + context-aware (window=4, threshold=0.85)")
@@ -370,9 +359,6 @@ def main():
     total_calls = sum(r["hits"] + r["misses"] for r in runs)
     total_hits  = sum(r["hits"] for r in runs)
     total_miss  = sum(r["misses"] for r in runs)
-    cold_time   = runs[0]["elapsed"]
-    warm_time   = runs[2]["elapsed"]
-    speedup     = cold_time / warm_time if warm_time > 0 else float("inf")
 
     print(f"\n{'━' * 64}")
     print(f" Summary across 3 runs")
@@ -384,13 +370,11 @@ def main():
         print(f"   Total cache hits          : {total_hits}  "
               f"(would have been LLM calls without Sulci)")
         print(f"   Aggregate hit rate        : {total_hits/total_calls:.0%}")
-    print(f"   Aggregate cost saved      : ${total_hits * COST_PER_CALL:.3f}")
-    print(f"   Hot-run speedup vs cold   : {speedup:.1f}×")
 
     # Aggregate cache stats from Sulci's own counters (sanity check)
     s = sulci_cache.stats()
     print(f"\n  cache.stats() : hits={s['hits']}, misses={s['misses']}, "
-          f"hit_rate={s['hit_rate']:.0%}, saved_cost=${s['saved_cost']:.3f}")
+          f"hit_rate={s['hit_rate']:.0%}")
 
 
 if __name__ == "__main__":

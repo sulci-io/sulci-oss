@@ -224,7 +224,8 @@ jobs:
       - name: Install v0.9.0 integration surfaces (3.10+)
         if: needs.changes.outputs.code == 'true' && matrix.python-version != '3.9'
         # oss-0107: anthropic, so its SDK reads the proxy's cached stream in "Caching proxy" (openai comes with litellm).
-        run: pip install ".[mcp,litellm,proxy]" anthropic
+        # oss-0117: langgraph, for the LangGraph part of examples/how-to/ (tests/test_howto_examples.py; skipped on 3.9).
+        run: pip install ".[mcp,litellm,proxy]" anthropic langgraph
 
       - name: Cache HuggingFace models
         if: needs.changes.outputs.code == 'true'
@@ -316,7 +317,7 @@ jobs:
 
       - name: Framework adapters
         if: needs.changes.outputs.code == 'true'
-        run: pytest tests/test_integrations_langchain.py tests/test_langchain_chat_rules.py tests/test_same_question_only.py tests/test_web_search.py -v --tb=short
+        run: pytest tests/test_integrations_langchain.py tests/test_langchain_chat_rules.py tests/test_howto_examples.py tests/test_same_question_only.py tests/test_web_search.py -v --tb=short
 
       # sulci[llamaindex] requires Python 3.10+ -- llama-index-core pulls banks,
       # which declares requires_python>=3.9 and uses 3.10-only syntax. The test

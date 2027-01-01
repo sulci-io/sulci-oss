@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Sulci Labs Inc.
+"""
+tests/test_howto_examples.py — examples/how-to/ keeps doing what the videos show (oss-0117).
+
+Each how-to video shows a demo's output on screen, and the demo's folder is linked from the video, the article and
+sulci.io. If a library change moved a log line or a chat rule, the demo would print something else, or nothing, and no
+other test would notice. So each demo runs here as a user runs it: its own process, its own folder, no API key, the
+stand-in model it falls back to, and the real MiniLM embedder (the labels show similarities, and the LangGraph part is
+only honest if the threshold keeps the two nodes apart).
+
+What is checked is the label the demo prints for each model call, in order:
+* chain: the first wording goes to the model and is stored; the reworded question is answered from the cache;
+* graph: run 1 goes to the model at both nodes; run 2, on the reworded topic, is answered from the cache at both
+  (needs langgraph, Python 3.10+; skipped without it);
+* followup: the third message of a conversation is not cached (not_first_turn);
+* tools without a key: says it needs a real model, and exits 0.
+
+Similarities are checked against the demo's threshold, not pinned: they are the embedder's, not this suite's.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("langchain_core")
+
+ROOT = Path(__file__).resolve().parent.parent
+HOWTO = ROOT / "examples" / "how-to"
+LC_DEMO = HOWTO / "langchain-langgraph" / "lc_demo.py"
+LABEL = re.compile(r"^\s+\[(model|cache)\] (.+)$")
+
+
+def _run(script: Path, part: str, cwd: Path) -> list[str]:
+    env = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
+    r = subprocess.run([sys.executable, str(script), part], cwd=cwd, env=env, capture_output=True, text=True,
+                       timeout=600)
+    assert r.returncode == 0, f"{script.name} {part} exited {r.returncode}\n{r.stdout}\n{r.stderr}"
+    return r.stdout.splitlines()
+
+
+def _labels(lines: list[str]) -> list[tuple[str, str]]:
+    return [m.groups() for m in map(LABEL.match, lines) if m]
+
+
+def _threshold() -> float:
+    m = re.search(r"set_llm_cache\(SulciCache\(.*threshold=([0-9.]+)\)\)", LC_DEMO.read_text(encoding="utf-8"))
+    assert m, "the one line is no longer in lc_demo.py"
+    return float(m.group(1))
+
+
+def _hit(label: tuple[str, str]) -> float:
+    kind, text = label
+    assert kind == "cache", f"expected an answer from the cache, got [{kind}] {text}"
+    return float(text.split()[-1])
+
+
+def test_every_howto_folder_has_a_readme_and_is_listed():
+    folders = sorted(p for p in HOWTO.iterdir() if p.is_dir())
+    assert folders, "examples/how-to/ has no demo folders"
+    index = (HOWTO / "README.md").read_text(encoding="utf-8")
+    for f in folders:
+        assert (f / "README.md").is_file(), f"{f.name}/ has no README.md"
+        assert f"({f.name}/)" in index, f"{f.name}/ is not listed in examples/how-to/README.md"
+
+
+def test_no_key_or_figure_in_the_howto_texts():
+    for p in HOWTO.rglob("*"):
+        if p.suffix not in (".md", ".py"):
+            continue
+        t = p.read_text(encoding="utf-8")
+        assert not re.search(r"sk-[A-Za-z0-9]{8,}", t), f"{p}: looks like a key"
+        assert not re.search(r"\d+(\.\d+)?\s*[x×]\s*(faster|cheaper|speed)|\d+\s*% (cheaper|saved|savings)", t), \
+            f"{p}: a savings or speed figure"
+
+
+def test_langchain_chain_part(tmp_path):
+    labels = _labels(_run(LC_DEMO, "chain", tmp_path))
+    assert len(labels) == 2, labels
+    assert labels[0] == ("model", "answer stored")
+    assert _hit(labels[1]) >= _threshold()
+
+
+@pytest.mark.skipif(importlib.util.find_spec("langgraph") is None, reason="langgraph not installed (Python 3.10+)")
+def test_langchain_graph_part(tmp_path):
+    labels = _labels(_run(LC_DEMO, "graph", tmp_path))
+    assert len(labels) == 4, labels
+    assert labels[:2] == [("model", "answer stored")] * 2, "run 1 should go to the model at both nodes"
+    assert all(_hit(l) >= _threshold() for l in labels[2:]), "run 2 should be answered from the cache at both nodes"
+
+
+def test_langchain_followup_part(tmp_path):
+    assert _labels(_run(LC_DEMO, "followup", tmp_path)) == [("model", "not cached: not_first_turn")]
+
+
+def test_langchain_tools_part_without_a_key(tmp_path):
+    out = _run(LC_DEMO, "tools", tmp_path)
+    assert not _labels(out)
+    assert any("needs a real model" in line for line in out)
+
+
+def test_the_one_line_in_the_readme_is_the_demo_s():
+    one = re.search(r"^set_llm_cache\(.*\)$", LC_DEMO.read_text(encoding="utf-8"), re.M).group(0)
+    assert one in (LC_DEMO.parent / "README.md").read_text(encoding="utf-8")

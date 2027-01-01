@@ -8,6 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation (oss-0117)
+- **`examples/how-to/`: the code behind the how-to videos, one folder each.** First: `langchain-langgraph/`, the demo
+  from "Sulci Cache with LangChain and LangGraph" (`lc_demo.py` and a README), runnable without a key on a stand-in
+  model. `tests/test_howto_examples.py` runs it as a user would and checks the label it prints for each model call,
+  so the code linked from the video keeps doing what the video shows. CI installs `langgraph` on 3.10+ for it.
+- **Retired `examples/agent_example_langgraph.py`.** Its docstring promised hit rates, "5× cheaper" and a "1000×+
+  speedup" it did not produce: on the mock model every run was 0 hits of 6 (each mock answer carries a code, which the
+  identifier guard rightly refuses to serve to another prompt), while it printed a "5.0×" hot-run speedup with no hits.
+  The LangGraph pattern is in `examples/how-to/langchain-langgraph/`.
+- **`examples/agent_example_crewai.py`** keeps its `BaseLLM` pattern and drops the hit-rate ranges, dollar figures and
+  the printed speedup and cost lines; it prints the Crew's hits and misses.
+- `sulci.integrations.langchain`: the module and class docstrings say "stateless", as the adapter is, and a broken
+  sentence is mended. No code change.
+
 ## [1.18.1] — 2026-12-26 — an answer from a web search is never cached
 
 A fix for `sulci-proxy` and the LangChain, LlamaIndex and LiteLLM adapters. When the model searches the web for a call, its

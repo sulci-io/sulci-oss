@@ -576,14 +576,14 @@ make checkin-fast               # same, but smoke-fast (CPU) — the Makefile's 
 ```
 
 **`make checkin` needs two more packages than Step 3 installs.** The examples
-runner includes `examples/agent_example_langgraph.py` and
+runner includes `examples/how-to/langchain-langgraph/lc_demo.py` and
 `examples/agent_example_crewai.py`, which need frameworks that are in no sulci
-extra. Without them, each exits 1 in 0.1 s and the check-in fails
+extra (langgraph and crewai). Without them, each exits 1 in 0.1 s and the check-in fails
 (`TOTAL: 14/16 passed`, make exit 2). Install them once — **both lines, in
 this order**:
 
 ```bash
-pip install langgraph langchain-anthropic crewai
+pip install langgraph crewai
 pip install "mcp>=2.0.0"
 ```
 
@@ -1231,7 +1231,7 @@ python smoke_test_async.py
 | `TestRedisBackend::test_contract_local` takes ~5 s instead of skipping instantly | `localhost` resolves to a non-loopback address on your machine, so the connection times out rather than being refused | Check `grep localhost /etc/hosts`; it should map to `127.0.0.1` / `::1` only |
 | Test run looks hung — one test for minutes at ~0% CPU | Each embedding-model load checks Hugging Face; slow network | `export HF_HUB_OFFLINE=1` once the model is cached (Step 5) |
 | `VARIANT COLLISION … --queries: on disk '1000'`, `verify_benchmark.py` exit 2 | A non-default benchmark run wrote to `benchmark/results/tfidf/` | `rm -rf benchmark/results/tfidf` (untracked); give exploratory runs their own `--out` (Step 7) |
-| `make checkin`: `agent_example_langgraph.py` / `agent_example_crewai.py` `FAIL exit=1 0.1s` | Agent frameworks not installed | Step 8.5: install them, then re-pin `mcp>=2.0.0` |
+| `make checkin`: `how-to/langchain-langgraph/lc_demo.py` / `agent_example_crewai.py` `FAIL exit=1` | Agent frameworks not installed | Step 8.5: install them, then re-pin `mcp>=2.0.0` |
 | `ValueError: not enough values to unpack` | v0.1 unpacking style | `cache.get()` returns a **3-tuple** — `response, sim, ctx_depth = cache.get(...)` |
 | MiniLM takes 2–3 s on first call | Model cold load | Normal. Warm the model at app startup, not per request |
 | `RuntimeWarning: sulci: upgraded the SQLite cache schema … discarded N entries written before 0.9.2` | First open of a pre-0.9.2 SQLite cache under 0.9.2 or later. The schema is migrated in place and every old row is dropped, because its scope can't be determined | Expected, once per database. The cache starts cold and refills on misses |
@@ -1254,7 +1254,8 @@ require a key:
 | `examples/langchain_example.py`                     | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (optional — mock fallback)|
 | `examples/llamaindex_example.py`                    | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (optional — mock fallback)|
 | `examples/async_example.py`                         | `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` (optional — mock fallback)|
-| `examples/agent_example_langgraph.py`, `agent_example_crewai.py` | `ANTHROPIC_API_KEY` (optional — mock fallback)       |
+| `examples/agent_example_crewai.py`                  | `ANTHROPIC_API_KEY` (optional — mock fallback)                    |
+| `examples/how-to/langchain-langgraph/lc_demo.py`    | `OPENAI_API_KEY` (optional — stand-in model; the tools part needs it) |
 | `examples/litellm_example.py`                       | `OPENAI_API_KEY` (optional — mock fallback)                       |
 | `examples/proxy_example.py`                         | `OPENAI_API_KEY` **required**, plus a running `sulci-proxy` on :8787 — so it is not in `make examples` |
 | `sulci/embeddings/openai.py`                        | `OPENAI_API_KEY`                                                  |
@@ -1335,7 +1336,7 @@ run `python -m pytest tests/ --collect-only -q | tail -1` (1,319 at v0.10.1).
 ├── examples/                   ← see Step 6 and API Key Notes
 │   ├── basic_usage.py  context_aware.py  context_aware_example.py
 │   ├── anthropic_example.py  langchain_example.py  llamaindex_example.py  async_example.py
-│   ├── agent_example_langgraph.py  agent_example_crewai.py
+│   ├── agent_example_crewai.py  how-to/
 │   ├── mcp_example.py  litellm_example.py  proxy_example.py  gh_aw_sulci_mcp.md
 │   └── extending_sulci/        ← reference implementations of the protocols
 ├── scripts/                    ← see scripts/README.md
