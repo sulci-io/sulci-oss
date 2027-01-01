@@ -17,6 +17,11 @@ What is checked is the label the demo prints for each model call, in order:
 * tools without a key: says it needs a real model, and exits 0.
 
 Similarities are checked against the demo's threshold, not pinned: they are the embedder's, not this suite's.
+
+When a part that should be answered from the cache is not, the failure message carries the demo's whole output and a
+diagnosis measured in a separate process: the torch device the embedder chose, and the similarity of the two wordings
+by MiniLM directly and through a plain ``Cache`` at the demo's threshold (the macOS CI runners missed both hits in
+v1 while the same test passed on a Mac laptop, Linux and Windows).
 """
 from __future__ import annotations
 
@@ -37,12 +42,38 @@ LC_DEMO = HOWTO / "langchain-langgraph" / "lc_demo.py"
 LABEL = re.compile(r"^\s+\[(model|cache)\] (.+)$")
 
 
+_ENV = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
+_OUT: dict = {}   # part -> (stdout, stderr), for the failure message
+
+_DIAGNOSE = r"""
+import sys, torch
+from sentence_transformers import SentenceTransformer
+from sulci import Cache
+a, b, th, db = sys.argv[1], sys.argv[2], float(sys.argv[3]), sys.argv[4]
+m = SentenceTransformer("all-MiniLM-L6-v2")
+va, vb = m.encode([a, b], normalize_embeddings=True)
+print(f"torch {torch.__version__}, device {m.device}, mps available {torch.backends.mps.is_available()}")
+print(f"MiniLM similarity {float((va * vb).sum()):.4f}")
+c = Cache(backend="sqlite", db_path=db, threshold=th)
+c.set(a, "stored")
+print(f"Cache.get at threshold {th}: {c.get(b)!r}")
+"""
+
+
 def _run(script: Path, part: str, cwd: Path) -> list[str]:
-    env = {k: v for k, v in os.environ.items() if k not in ("OPENAI_API_KEY", "ANTHROPIC_API_KEY")}
-    r = subprocess.run([sys.executable, str(script), part], cwd=cwd, env=env, capture_output=True, text=True,
+    r = subprocess.run([sys.executable, str(script), part], cwd=cwd, env=_ENV, capture_output=True, text=True,
                        timeout=600)
+    _OUT[part] = (r.stdout, r.stderr)
     assert r.returncode == 0, f"{script.name} {part} exited {r.returncode}\n{r.stdout}\n{r.stderr}"
     return r.stdout.splitlines()
+
+
+def _diagnose(part: str, a: str, b: str, tmp_path: Path) -> str:
+    d = subprocess.run([sys.executable, "-c", _DIAGNOSE, a, b, str(_threshold()), str(tmp_path / "diag")],
+                       env=_ENV, capture_output=True, text=True, timeout=600)
+    out, err = _OUT.get(part, ("", ""))
+    return (f"\n--- demo stdout ({part}) ---\n{out}\n--- demo stderr (last 3000 chars) ---\n{err[-3000:]}"
+            f"\n--- diagnosis ---\n{d.stdout}{d.stderr[-2000:]}")
 
 
 def _labels(lines: list[str]) -> list[tuple[str, str]]:
@@ -82,17 +113,21 @@ def test_no_key_or_figure_in_the_howto_texts():
 
 def test_langchain_chain_part(tmp_path):
     labels = _labels(_run(LC_DEMO, "chain", tmp_path))
-    assert len(labels) == 2, labels
-    assert labels[0] == ("model", "answer stored")
-    assert _hit(labels[1]) >= _threshold()
+    why = lambda: _diagnose("chain", "What is semantic caching?", "Can you explain what semantic caching is?", tmp_path)
+    assert len(labels) == 2, f"{labels}{why()}"
+    assert labels[0] == ("model", "answer stored"), f"{labels}{why()}"
+    assert labels[1][0] == "cache" and _hit(labels[1]) >= _threshold(), f"{labels}{why()}"
 
 
 @pytest.mark.skipif(importlib.util.find_spec("langgraph") is None, reason="langgraph not installed (Python 3.10+)")
 def test_langchain_graph_part(tmp_path):
     labels = _labels(_run(LC_DEMO, "graph", tmp_path))
-    assert len(labels) == 4, labels
-    assert labels[:2] == [("model", "answer stored")] * 2, "run 1 should go to the model at both nodes"
-    assert all(_hit(l) >= _threshold() for l in labels[2:]), "run 2 should be answered from the cache at both nodes"
+    why = lambda: _diagnose("graph", "List three use cases for semantic caching for LLM apps.",
+                            "List three use cases for semantic caching for LLM applications.", tmp_path)
+    assert len(labels) == 4, f"{labels}{why()}"
+    assert labels[:2] == [("model", "answer stored")] * 2, f"run 1 should go to the model at both nodes: {labels}{why()}"
+    assert all(l[0] == "cache" and _hit(l) >= _threshold() for l in labels[2:]), \
+        f"run 2 should be answered from the cache at both nodes: {labels}{why()}"
 
 
 def test_langchain_followup_part(tmp_path):

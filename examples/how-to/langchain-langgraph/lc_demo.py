@@ -37,6 +37,8 @@ class Labels(logging.Handler):
             print("   [model] answer stored")
         elif m.startswith("sulci lookup: not cached"):
             print(f"   [model] not cached: {r.args[0]}")
+        elif r.levelno >= logging.WARNING:                     # a lookup or store that failed: say so
+            print(f"   [sulci] {m}" + (f": {r.exc_info[1]!r}" if r.exc_info else ""))
 log = logging.getLogger("sulci.integrations.langchain")
 log.setLevel(logging.DEBUG); log.addHandler(Labels()); log.propagate = False
 
