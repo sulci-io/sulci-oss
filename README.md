@@ -1348,6 +1348,7 @@ From a clone of this repository, with the Step 3 install from [`LOCAL_SETUP.md`]
 | `python examples/how-to/langchain-langgraph/lc_demo.py` | the LangChain and LangGraph how-to — `langgraph`; OpenAI key, or a stand-in model |
 | `python examples/agent_example_crewai.py` | CrewAI agent demo — `crewai` |
 | `python examples/proxy_example.py` | a running `sulci-proxy` and `OPENAI_API_KEY` |
+| `python examples/how-to/proxy/app.py` | the Sulci Proxy how-to — a running `sulci-proxy` and `OPENAI_API_KEY`; see its README |
 
 The LangGraph and CrewAI examples need frameworks that aren't sulci extras; installing `crewai`
 downgrades `mcp` below the 2.x the `mcp` extra needs, so re-run

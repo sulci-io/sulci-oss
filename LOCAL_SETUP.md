@@ -1258,6 +1258,7 @@ require a key:
 | `examples/how-to/langchain-langgraph/lc_demo.py`    | `OPENAI_API_KEY` (optional — stand-in model; the tools part needs it) |
 | `examples/litellm_example.py`                       | `OPENAI_API_KEY` (optional — mock fallback)                       |
 | `examples/proxy_example.py`                         | `OPENAI_API_KEY` **required**, plus a running `sulci-proxy` on :8787 — so it is not in `make examples` |
+| `examples/how-to/proxy/app.py`                      | `OPENAI_API_KEY` **required**, plus a running `sulci-proxy` on :8787 — not in `make examples`; `tests/test_howto_proxy.py` runs it on a stand-in model |
 | `sulci/embeddings/openai.py`                        | `OPENAI_API_KEY`                                                  |
 | `sulci.connect()` / `Cache(backend="sulci")`        | `SULCI_API_KEY` (Sulci Cloud — optional)                          |
 | All other code                                      | None                                                              |

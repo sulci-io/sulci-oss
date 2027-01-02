@@ -8,6 +8,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Documentation (oss-0118)
+- **`examples/how-to/proxy/`: the demo from "Sulci Cache with Sulci Proxy: no code change".** `app.py` is an OpenAI SDK
+  app that never imports Sulci Cache; run through `sulci-proxy` with `OPENAI_BASE_URL`, its reworded question is
+  answered from the cache and a follow-up goes to the model. `calls.py` prints the proxy's `GET /calls` feed (labels
+  only), and gains `--once` and a `SULCI_PROXY` setting. `tests/test_howto_proxy.py` runs both, unchanged, through a
+  real `sulci-proxy` with the real embedder and a stand-in model, in CI's *Caching proxy* step.
+
 ### Documentation (oss-0117)
 - **`examples/how-to/`: the code behind the how-to videos, one folder each.** First: `langchain-langgraph/`, the demo
   from "Sulci Cache with LangChain and LangGraph" (`lc_demo.py` and a README), runnable without a key on a stand-in
