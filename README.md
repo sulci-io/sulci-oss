@@ -1260,8 +1260,9 @@ configure `embedding_model="openai"` or use the cloud backend.
 ├── examples/                   ← see Step 6 and API Key Notes
 │   ├── basic_usage.py  context_aware.py  context_aware_example.py
 │   ├── anthropic_example.py  langchain_example.py  llamaindex_example.py  async_example.py
-│   ├── agent_example_langgraph.py  agent_example_crewai.py
+│   ├── agent_example_crewai.py
 │   ├── mcp_example.py  litellm_example.py  proxy_example.py  gh_aw_sulci_mcp.md
+│   ├── how-to/                 ← the code behind the how-to videos, one folder each
 │   └── extending_sulci/        ← reference implementations of the protocols
 ├── scripts/                    ← see scripts/README.md
 │   ├── run_tests_per_file.py  run_examples.py  verify_integration_examples.py
@@ -1344,11 +1345,11 @@ From a clone of this repository, with the Step 3 install from [`LOCAL_SETUP.md`]
 | `python examples/async_example.py` | AsyncCache demo — OpenAI/Anthropic key, or a mock |
 | `python examples/mcp_example.py` | MCP server — no API key |
 | `python examples/litellm_example.py` | LiteLLM cache layer — OpenAI key, or a mock fallback |
-| `python examples/agent_example_langgraph.py` | LangGraph agent demo — `langgraph`, `langchain-anthropic` |
+| `python examples/how-to/langchain-langgraph/lc_demo.py` | the LangChain and LangGraph how-to — `langgraph`; OpenAI key, or a stand-in model |
 | `python examples/agent_example_crewai.py` | CrewAI agent demo — `crewai` |
 | `python examples/proxy_example.py` | a running `sulci-proxy` and `OPENAI_API_KEY` |
 
-The agent examples need frameworks that aren't sulci extras; installing `crewai`
+The LangGraph and CrewAI examples need frameworks that aren't sulci extras; installing `crewai`
 downgrades `mcp` below the 2.x the `mcp` extra needs, so re-run
 `pip install "mcp>=2.0.0"` afterwards (see `LOCAL_SETUP.md` Step 8.5).
 

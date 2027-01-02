@@ -3,7 +3,7 @@
 """
 sulci.integrations.langchain
 ─────────────────────────────
-Context-aware semantic cache adapter for LangChain, backed by Sulci.
+Semantic cache adapter for LangChain, backed by Sulci. Stateless: see SulciCache.
 
 This module is the canonical home of SulciCache inside the sulci package.
 The same class is also submitted as a PR to langchain_community/cache.py
@@ -116,13 +116,14 @@ def _generation_finish(generation: Any) -> Optional[str]:
 
 class SulciCache(BaseCache):
     """
-    Context-aware semantic cache for LangChain, backed by Sulci.
+    Semantic cache for LangChain, backed by Sulci.
 
-    Unlike exact-match caches (``InMemoryCache``, ``SQLiteCache``) and
-    stateless semantic caches (``GPTCache``, ``RedisSemanticCache``),
+    Unlike exact-match caches (``InMemoryCache``, ``SQLiteCache``), it
+    matches a reworded prompt by meaning.
+
     **This adapter is stateless.** LangChain's cache interface hands the cache
     a prompt and an LLM string, never a conversation, so no ``session_id``
-    reaches sulci and no prior turn is blended. ``context_window`` is
+    reaches sulci and no prior turn is blended. ``context_window``
     therefore has no effect with the stock ``lookup``/``update``, and a
     non-zero one logs a warning (0.10.1). It is still forwarded, for a
     subclass that passes its own ``session_id``

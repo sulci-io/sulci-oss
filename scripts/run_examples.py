@@ -10,7 +10,7 @@ per file, and produce a summary table.
 What it covers:
     * examples/*.py              — usage examples (basic_usage, context_aware,
                                    anthropic, langchain, llamaindex, async,
-                                   agent_example_langgraph, agent_example_crewai,
+                                   agent_example_crewai, how-to/langchain-langgraph,
                                    mcp_example, litellm_example)
     * examples/extending_sulci/  — protocol-implementation reference impls
     * smoke_test*.py             — end-to-end smoke tests at repo root
@@ -76,7 +76,7 @@ DEFAULT_FILES = [
     "examples/anthropic_example.py",
     "examples/langchain_example.py",
     "examples/llamaindex_example.py",
-    "examples/agent_example_langgraph.py",
+    "examples/how-to/langchain-langgraph/lc_demo.py",   # oss-0117: writes ./.sulci_lc* (gitignored)
     "examples/agent_example_crewai.py",
 
     # v0.9.0 integration surfaces (2026-08-11). mcp_example and
