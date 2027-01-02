@@ -47,6 +47,7 @@ sulci_faiss/
 sulci_milvus.db
 *.db
 .sulci_lc*/
+.sulci_proxy_db/
 
 # Jupyter
 .ipynb_checkpoints/

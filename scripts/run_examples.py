@@ -84,6 +84,8 @@ DEFAULT_FILES = [
     # back to a mock LLM with no key. proxy_example is DELIBERATELY ABSENT --
     # it needs a running `sulci-proxy` on :8787, so it would fail here for a
     # reason that is not a defect. Start the proxy and run it by hand.
+    # examples/how-to/proxy/ is absent for the same reason (oss-0118); tests/test_howto_proxy.py runs it through a
+    # real sulci-proxy and a stand-in model.
     "examples/mcp_example.py",
     "examples/litellm_example.py",
 ]
