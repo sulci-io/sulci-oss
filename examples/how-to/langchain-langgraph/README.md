@@ -2,7 +2,7 @@
 
 The demo from the how-to video **"Sulci Cache with LangChain and LangGraph: one line"** (Ways in, episode 2).
 
-- Video: https://youtu.be/lyEyVkjBxxM
+- Video: https://youtu.be/JEBUEf7-NsE
 - Article: https://dev.to/sulci_cache/cache-every-langchain-and-langgraph-model-call-with-one-line-8c3
 
 One line sets LangChain's cache to Sulci Cache. From then on every LangChain model call goes through it, including the
